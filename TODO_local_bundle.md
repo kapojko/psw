@@ -163,6 +163,9 @@ while a correct cautious answer took 368 tokens.
 - [ ] Consider `TODO_validation.md` items 1-2 before the next scoring run (they would have caught the
       4B `PSIsDirectory` and the 9B `PrintSpooler` automatically).
 
+Longer-term directions (harness, LoRA, distillation, hardware): `TODO_training.md`. Not started; the
+cheap harness work in there comes before any training.
+
 Engine numbers and the comparison against the fork's own kernel: see **Results so far** above (the
 earlier 2.8-3.2× / 6.8-7.9× figures were against the October kernel and are now historical).
 
