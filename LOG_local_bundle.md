@@ -170,7 +170,10 @@ different model size, a different CPU and a different OS. Details that will make
 the MSVC port loses the AVX-VNNI dot (`PTQ1A_FORCE_MADD`), and the kernels' first-use repack costs
 ~1 s (4B) / ~2 s (9B) per process start plus 2× peak RAM while repacking.
 
-## 7. Planned next steps (not done yet)
+## 7. Planned next steps at that point (all of them were then done; see §9-§19)
+
+> Historical list, kept as a record of the plan. The rowsplit part of `0001` turned out to be already
+> upstream, so only its two `ggml-cpu.c` hunks were ever used (§18).
 
 - [ ] Vendor the 4 files needed on AVX2 (`ptq1-common.h`, `ptq1-drop.h`, `ptq1-avx2.inc`,
       `ptq1-fast.inc`) from `opensetlabs/openset-llm` into the fork's `ggml/src/ggml-cpu/`.
@@ -320,7 +323,10 @@ at the stock path's ~12 tok/s prefill is 6+ minutes *by design*, and page-cache 
 download pushed the mmap'd weights out, so the first observed pass took 193 s instead of 42 s. Nothing was
 wrong with the kernel. Lesson: no benchmarks while a multi-GB download runs; `--chunks 1` is enough for a gate.
 
-## 15. Patched-build results
+## 15. Patched-build results — historical (base `e3de715`)
+
+> Superseded by §17 (the fork's own kernel got faster) and §18 (rebase + re-measure on `prism` HEAD).
+> Kept as a record; the current numbers are in `TODO_local_bundle.md`.
 
 CPU arms: `build-ptq1\bin\Release`, `-ngl 0 -t 6 -fa 1`. Arc arm: stock `build\bin\Release`,
 `-ngl 99 -dev Vulkan1 -t 6 -fa 1` (Vulkan is untouched by these patches).
@@ -347,18 +353,11 @@ Remove-Item Env:\GGML_PTQ1_FAST
 Run-to-run variance is real: the same 4B `tg128` measured 30.13 tok/s (`-r 1`, tiny batch) and 24.45
 (`-r 2`). Final numbers want `-r 3` on a quiet machine.
 
-## 16. Where things stand
+## 16. Where things stood at that point
 
-- [x] stock build + baseline (Part 1)
-- [x] kernel port to MSVC, builds, runs
-- [x] correctness gate (greedy identical; PPL 0.06%)
-- [x] llama-bench matrix for 4B / 9B / 27B on CPU-patched, CPU-stock, Arc
-- [x] committed (2 commits) and pushed to `kapojko/llama.cpp` as `ptq1-cpu`
-- [x] **staleness audit + `prism` HEAD re-measurement** (see §17) — the numbers above are against a
-      kernel PrismML has since replaced
-- [ ] rebase `ptq1-cpu` onto `43f31f4` (re-port 3 hunks + rowsplit), re-gate, re-measure
-- [ ] `psw`-like prompt measurements (TTFT, time to `</command>`, `enable_thinking:false`)
-- [ ] KLD + `test-backend-ops` cross-check; optional clang-cl VNNI
+> Historical. The branch was rebased onto `prism` HEAD (§18) and re-measured; the checklist that used to
+> sit here mixed done and open items and is therefore replaced by pointers: current engine numbers and
+> open work in `TODO_ptq1-avx2-windows.md` (that branch), current `psw` results in `TODO_local_bundle.md`.
 
 ## 17. The fork moved: `prism` HEAD (43f31f4) re-measured
 
@@ -472,3 +471,23 @@ all servers stopped afterwards.
 
 Verified after: `kapojko/llama.cpp` = `master 0ce7f213` + four `gqa6-fold-rdna3-*` branches (untouched)
 + `ptq1-cpu 3e6e85f6`; `llama-cpp-rdna-boosts` and `llama-cpp-rdna-boosts-decode` untouched.
+
+## 21. State at the end of the session (2026-11-29)
+
+- **Engine branch**: `kapojko/llama.cpp` → `ptq1-cpu` = `43f31f400` + `36b99d75b` (kernels) +
+  `3e6e85f6f` (hooks) + documentation commits; local `D:\Github\llama-prism` in sync. The old
+  `e3de715`-based branch exists only locally, as `backup/ptq1-cpu-e3de715` (never pushed).
+- **`psw` branch**: `local-inference-harness` — harness (`util/`), results (`util/results/`), and the docs
+  (`TODO_local_bundle.md`, `LOG_local_bundle.md`, `TODO_validation.md`, `TODO_training.md`).
+- **Weights on disk**: `D:\Models\prism-ml--*` — 4B and 9B `PTQ1_0`, and the 2.5-27B `PTQ1_0-mtp` file
+  (downloaded by the user with `hf download prism-ml/Ternary-Bonsai-2.5-27B-GGUF --include
+  "Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf"`).
+- **Builds on disk** (gitignored, ~1.8 GB total): `llama-prism\build` (old base, Vulkan),
+  `llama-prism\build-ptq1` (patched CPU, current base), `llama-head\build` (stock CPU) and
+  `llama-head\build-vk` (Vulkan incl. `llama-server`); `llama-head` is a git worktree of the fork at
+  `43f31f4`.
+- **Nothing running**: no `llama-server`, no bench, no build, no background process; no ports held.
+- **Where the current numbers live**: `TODO_local_bundle.md` (results for `psw`'s decision) and
+  `TODO_ptq1-avx2-windows.md` (engine branch, committed on that branch).
+- **Not measured**: 9B with thinking off, 4B on all 13 prompts, any repair-loop experiment, KLD.
+  No files under `D:\Temp` are needed — they are scratch logs and duplicated kernel copies.
