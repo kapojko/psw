@@ -1,7 +1,7 @@
 # TODO: making `psw`'s local model actually reliable (harness, LoRA, distillation)
 
 Status: idea parking lot, nothing started. Context: `TODO_local_bundle.md` (measurements),
-`TODO_validation.md` (mechanical checks). Related: `LOG_local_bundle.md`.
+`TODO_validation.md` (mechanical checks).
 
 ## The target, stated honestly
 

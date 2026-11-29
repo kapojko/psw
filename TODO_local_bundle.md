@@ -31,8 +31,7 @@ identifier resolves on the real machine + does what was asked), measured on our 
 
 Our own measurement, on the current base (`prism` @ `43f31f4` + these kernels): the kernels are worth
 **1.66–1.75× decode and ~3.9–4.1× prefill** over the fork's own current CPU kernel, and the Arc A550M is
-**2.5–3.0×** faster than that. Numbers and caveats: **Results** below; full recipe in
-`LOG_local_bundle.md`.
+**2.5–3.0×** faster than that. Numbers and caveats: **Results** below.
 
 ### Format and runtime
 
@@ -64,6 +63,39 @@ Our own measurement, on the current base (`prism` @ `43f31f4` + these kernels): 
   Intel Arc A550M (`Vulkan1`) + Iris Xe (`Vulkan0`), git 2.43, cmake 3.28.1, Python 3.10, `hf` 2.4.0.
 - **No clang-cl/LLVM**: MSVC only, hence the `PTQ1A_FORCE_MADD` fallback (no `vpdpbusd`) and the port
   shim described in the fork's TODO.
+
+## Sources and local layout
+
+| what | where |
+|---|---|
+| engine fork (used) | https://github.com/PrismML-Eng/llama.cpp — branch `prism`, this work on `43f31f400` |
+| kernels + patch set (source) | https://github.com/opensetlabs/openset-llm — written against `e3de715222b2667c54a267441159a5729f11155e` (clone `d47281c`) |
+| our branch | https://github.com/kapojko/llama.cpp — `ptq1-cpu` |
+
+Local clones:
+
+- `D:\Github\llama-prism` — the fork; branch `ptq1-cpu`. Builds: `build-ptq1\` (patched CPU, current base),
+  `build\` (old base, Vulkan).
+- `D:\Github\llama-head` — git worktree of the same clone at `43f31f4`; builds `build\` (stock CPU) and
+  `build-vk\` (Vulkan incl. `llama-server`).
+- `D:\Github\openset-llm` — upstream source of the kernels and patches, for diffing.
+
+Weights in `D:\Models\` (`hf` CLI 2.4.0; `--local-dir` keeps the `<owner>--<repo>` layout):
+
+```powershell
+hf download prism-ml/Ternary-Bonsai-2-4B-gguf --include "Ternary-Bonsai-2-4B-PTQ1_0.gguf" --local-dir "D:\Models\prism-ml--Ternary-Bonsai-2-4B-gguf"
+hf download prism-ml/Ternary-Bonsai-2-9B-gguf --include "Ternary-Bonsai-2-9B-PTQ1_0.gguf" --local-dir "D:\Models\prism-ml--Ternary-Bonsai-2-9B-gguf"
+hf download prism-ml/Ternary-Bonsai-2.5-27B-GGUF --include "Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf" --local-dir "D:\Models\prism-ml--Ternary-Bonsai-2.5-27B-GGUF"
+```
+
+| file | size |
+|---|---|
+| `Ternary-Bonsai-2-4B-PTQ1_0.gguf` | 0.88 GiB |
+| `Ternary-Bonsai-2-9B-PTQ1_0.gguf` | 1.86 GiB |
+| `Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf` | 5.79 GiB |
+
+Build recipe, flags and the MSVC traps: see `TODO_ptq1-avx2-windows.md` §4 of the engine branch
+(`D:\Github\llama-prism`).
 
 ## Decisions taken
 
@@ -135,18 +167,16 @@ Done, for reference: stock engine built and measured; kernels ported to MSVC; br
 - [ ] `TODO_validation.md` items 1–2 before the next scoring run.
 - [ ] Then: pick the model, decide whether training is needed (`TODO_training.md`), write the provider.
 
-## Links
+## Further reading
 
-Engine / kernels
-- openset-llm: https://github.com/opensetlabs/openset-llm (`kernels/`, `patches/`, `NOTICE`)
-- PrismML fork: https://github.com/PrismML-Eng/llama.cpp (branch `prism`; this work is on `43f31f4`)
-- its `PTQ1_0` Vulkan shaders: https://github.com/PrismML-Eng/llama.cpp/tree/prism/ggml/src/ggml-vulkan/vulkan-shaders
+Engine
 - upstream llama.cpp: https://github.com/ggml-org/llama.cpp
+- the fork's `PTQ1_0` Vulkan shaders: https://github.com/PrismML-Eng/llama.cpp/tree/prism/ggml/src/ggml-vulkan/vulkan-shaders
 
 Models / format
 - Bonsai docs (three packings, runtime matrix): https://docs.prismml.com/download/formats
 - Bonsai demo (source of truth for running these): https://github.com/PrismML-Eng/Bonsai-demo
-- `prism-ml/Ternary-Bonsai-2-{2B,4B,9B,27B}-gguf`, `prism-ml/Ternary-Bonsai-2.5-27B-GGUF` on the Hub
+- model repos: `prism-ml/Ternary-Bonsai-2-{2B,4B,9B,27B}-gguf`, `prism-ml/Ternary-Bonsai-2.5-27B-GGUF`
 
 `psw` side
 - LLM seam already present: `internal/llm/client.go`, `internal/llm/openai-compatible.go`
