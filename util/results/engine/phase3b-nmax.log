@@ -1,0 +1,9 @@
+# n-max sweep for MTP where the default (2) did not pay off
+27B-PTQ1-mtp     n-max=1  gen=  20.6 t/s
+27B-PTQ1-mtp     n-max=2  gen=  20.7 t/s
+27B-PTQ1-mtp     n-max=4  gen=  15.1 t/s
+27B-PTQ1-mtp     n-max=6  gen=   8.9 t/s
+Ornith-9B-Q4KM   n-max=1  gen=  30.8 t/s
+Ornith-9B-Q4KM   n-max=2  gen=  33.0 t/s
+Ornith-9B-Q4KM   n-max=4  gen=   7.3 t/s
+Ornith-9B-Q4KM   n-max=6  gen=  16.5 t/s

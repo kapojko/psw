@@ -1,0 +1,11 @@
+# phase 3/4: spec A/B, llama-cli, Arc A550M, -n 128 --temp 0, same 100-token prompt
+bonsai2.5-27b-PTQ1_0-mtp               prefill=   10.6 t/s  gen=  13.8 t/s  wall= 22,5s  
+bonsai2.5-27b-PTQ1_0-mtp +MTP          prefill=   12.2 t/s  gen=  14.4 t/s  wall= 20,5s  
+ornith1.5-9b-Q4_K_M                    prefill=   43.3 t/s  gen=  20.3 t/s  wall= 22,6s  
+ornith1.5-9b-Q4_K_M +MTP               prefill=  101.6 t/s  gen=  18.2 t/s  wall= 11,8s  
+nemotron3.5-E4B-Q4_K_M                 prefill=    7.1 t/s  gen=  28.6 t/s  wall= 23,6s  
+nemotron3.5-E4B-Q4_K_M +DFlash         prefill=   20.1 t/s  gen=  42.3 t/s  wall= 10,7s  ERR: 0.00.789.260 E llama_init_from_model: failed to initialize the context: dflash requires ctx_other to be set (this warning is normal during memory fitting)
+bonsai2-4b-PQ2_0-MTP-Q8_0              prefill=   70.6 t/s  gen=  40.2 t/s  wall=  6,0s  
+bonsai2-4b-PQ2_0-MTP-Q8_0 +MTP         prefill=   60.9 t/s  gen=  67.8 t/s  wall=  4,5s  
+bonsai2-9b-PQ2_0-MTP-Q8_0              prefill=   50.2 t/s  gen=  26.3 t/s  wall=  9,0s  
+bonsai2-9b-PQ2_0-MTP-Q8_0 +MTP         prefill=   44.3 t/s  gen=  36.3 t/s  wall=  7,1s  
