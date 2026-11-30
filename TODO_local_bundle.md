@@ -1,8 +1,9 @@
 # TODO: local (offline) inference bundle for `psw`
 
-Status: **measurement phase, engine question answered, model question open.** Work so far lives on branch
-`local-inference-harness` (this repo: `util/` harness + results + these docs) and on branch `ptq1-cpu` of
-`kapojko/llama.cpp` (the patched engine). Nothing here is a plan yet.
+Status: **measurement record; the plan of record is `PLAN_local_bundle.md`.** Work so far lives on
+branch `local-inference-harness` (this repo: `util/` harness + results + this doc) and on branch
+`ptq1-cpu` of `kapojko/llama.cpp` (the patched engine). This file was the initial approach; the plan
+supersedes it for decisions and next steps, and keeps the verified facts and measurements below.
 
 Goal (plain): make `psw` work with no API keys on any of my machines — Windows (PowerShell) and Linux
 (bash/zsh) — with the engine and the weights shipped next to it: no network, no installers, no updaters,
@@ -128,7 +129,7 @@ Build recipe, flags and the MSVC traps: see `TODO_ptq1-avx2-windows.md` §4 of t
 | 9B, 13 prompts | 10.4 s mean (2.7–31.1) | 423 mean (93–1209) | **9/13** |
 
 `util/validate.ps1` (syntax + cmdlet/parameter existence) flags 3 of the 4 nine-B failures and **none** of
-the 4B semantic ones. Sharpening it is `TODO_validation.md`.
+the 4B semantic ones. Sharpening it is PLAN Phase 1.1.
 
 **Failure taxonomy** — what any fix must target:
 
@@ -145,16 +146,21 @@ while a correct cautious answer took 368 tokens.
 
 ## Open questions
 
+Resolved by `PLAN_local_bundle.md` (rev. 3):
+
+- **Parse-retry loop**: yes — PLAN §2.4, max 2 repair rounds, validator JSON fed back as tool results.
+- **CPU-only requirement**: no hard requirement — both CPU and Vulkan paths ship; the edge laptop
+  (CPU-only) is accepted on correctness alone, no latency gate.
+- **Latency target**: no fixed gate — a measured envelope per machine; budgets set after real data.
+- **Bash/zsh**: deferred to a follow-up phase (flagged deviation in PLAN); the chosen model must be
+  re-validated for bash then. PowerShell 7 is still not a substitute for 5.1 — both are in scope.
+
+Still open:
+
 - **Thinking on or off?** On means 423 tokens / 10.4 s mean on the Arc; off is unmeasured. This is the
-  decisive next datapoint (and the only route to 2–3 s).
-- **Is CPU-only still a requirement?** If yes, 9B+thinking is out (~31 s on patched CPU) and 4B's
-  measured quality (1/3) is the ceiling. If the Arc is acceptable, 9B is the baseline.
-- **Is a parse-retry loop acceptable?** It costs time only on failures and would fix class 1 (and,
-  with identifier checks, class 2).
-- **Latency target**: what does `psw` need — <2 s, or is ~10 s tolerable for hard questions?
-  (Nothing measured yet with a resident server / prefix cache.)
-- **Bash/zsh** is required and untested; PowerShell 7 is not an acceptable substitute.
-- Which model is good enough for **both** shells — no candidate has been tested beyond the two above.
+  decisive next datapoint (PLAN Phase 0.1 decides D5; thinking-off stays a candidate ship config).
+- Which model is good enough — no candidate has been tested beyond the two above; the PLAN ladder
+  now includes a small-specialist (0.5–2B, Q4/Q8, no ternary) rung.
 
 ## Next steps
 
@@ -164,8 +170,8 @@ Done, for reference: stock engine built and measured; kernels ported to MSVC; br
 - [ ] 9B **thinking off** on the same 13 prompts (quality vs latency — the decisive comparison).
 - [ ] 4B on all 13 prompts, for a like-for-like number against 9B.
 - [ ] Repair-loop experiment on the failing prompts (parser error fed back, temp > 0).
-- [ ] `TODO_validation.md` items 1–2 before the next scoring run.
-- [ ] Then: pick the model, decide whether training is needed (`TODO_training.md`), write the provider.
+- [ ] Validation toolchain before the next scoring run — PLAN Phase 1.
+- [ ] Then: pick the model, decide whether training is needed, write the provider — PLAN Phases 2–3.
 
 ## Further reading
 
@@ -182,4 +188,4 @@ Models / format
 - LLM seam already present: `internal/llm/client.go`, `internal/llm/openai-compatible.go`
 - shell abstraction to add: `internal/powershell` (Windows) + a bash/zsh sibling
 - harness: `util/` (`README.md`), results: `util/results/`
-- related: `TODO_validation.md`, `TODO_training.md`
+- plan of record: `PLAN_local_bundle.md`
