@@ -38,6 +38,27 @@ model measures ~11/8.7.
 from the binary in `build\`. They are not reproducible from anything in the repo and should be treated as
 unattributed until replaced — the numbers in §4 are the checked ones.
 
+**Reproduction check against the old record** (done after the fact, worth keeping next to the above):
+
+| model | TODO record, pp/tg | this run, pp/tg | delta |
+|---|---|---|---|
+| 4B CPU | 82.8 / 24.0 | 115.53 / 29.03 | **+39 % / +21 %** |
+| 9B CPU | 47.2 / 14.5 | 44.70 / 14.39 | −5 % / −1 % |
+| 27B CPU ¹ | 13.9 / 4.8 | 13.04 / 4.75 | −6 % / −1 % |
+| 4B Arc | 217.3 / 60.3 | 217.01 / 60.15 | −0.1 % / −0.2 % |
+| 9B Arc | 114.1 / 43.4 | 113.79 / 43.93 | −0.3 % / +1.2 % |
+| 27B Arc ¹ | 29.0 / 9.3 | 32.34 / 13.87 | +11.5 % / **+49 %** |
+
+¹ flagged in the TODO as measured before the branch was rebased.
+
+So the *values* in the old record are corroborated — 4B/9B on the Arc reproduce to within 1.5 %, CPU
+9B/27B within 6 % — even though no binary in the repo can be shown to have produced them. The 27B Arc
+decode gain is MTP, which the old record did not use (13.87 no-spec vs 21.5 with `draft-mtp`).
+**The one genuine disagreement is CPU 4B prefill**: 82.8 → 115.53 t/s (+39 %), unexplained without an
+A/B on the old base. The likely cause is the base commit moving `e3de715` → `43f31f4`: the fork gained
+the `concat_f32`/`get_rows_f32` row-splitting that made openset's own `GET_ROWS`/`CONCAT` patches
+redundant (`3e6e85f6f`), i.e. the newer base already parallelises more of that small model's graph.
+
 ### 2.1 Build commands (replicable on another machine)
 
 Prerequisites: git, CMake ≥ 3.28, **VS 2022 with the C++ workload** (MSVC 19.41 here), and for the
@@ -80,8 +101,10 @@ how the reference builds were made. For a portable binary on an older CPU, drop 
 `/arch:AVX2`.) The same recipe, with the reasoning behind each flag, is in
 `D:\Github\llama-prism\TODO_ptq1-avx2-windows.md` §4.
 
-`PTQ1A_FORCE_MADD` is needed because the kernels' `vpdpbusd` path is clang-only (see §6.1); the define
-pins the `vpmaddubsw` variant deterministically.
+`PTQ1A_FORCE_MADD` pins the `vpmaddubsw` dot. It is **not** needed for correctness, and **not** because
+`vpdpbusd` needs clang: the kernel selects the faster dot under `#elif defined(__AVXVNNI__)`, a macro
+MSVC never defines, so the fallback is taken regardless. §2.3 shows how to get `vpdpbusd` out of MSVC
+anyway, and §2.2 lists which machines in the fleet can run the fast path at all.
 
 Binaries land in `build-*/bin/Release/`. They are **shared-library builds**: `llama-server.exe` is a
 ~10 KB launcher and the work is in `ggml-cpu.dll` / `ggml-vulkan.dll` / `llama.dll` / `*-impl.dll`.
@@ -98,6 +121,67 @@ Sanity checks:
 & build-ptq1\bin\Release\llama-bench.exe -m <4B-PTQ1_0.gguf> -p 64 -n 16 -r 1 -t 6 -ngl 0 -fa on
 #   expect ~88 pp / ~24 tg on this CPU;  with $env:GGML_PTQ1_FAST=0 expect ~11 / ~8.7
 ```
+
+### 2.2 CPU compatibility: which machines can run the fast path
+
+The only PTQ1_0 CPU kernel in this branch (`ptq1-avx2.inc`) requires **AVX2 + FMA + F16C**; AVX-VNNI is an
+optional faster dot. **AVX-512 is not used at all**: `ptq1-panel.inc` / `ptq1-vbmi.inc` were deliberately
+not ported (`36b99d75b`), so `GGML_PTQ1_FAST=7` degrades to the AVX2 kernel on any host.
+
+Machines from `PLAN_local_bundle.md` §"Machine fleet":
+
+| machine | CPU | μarch | AVX2 | FMA/F16C | AVX-VNNI | AVX-512 | fast PTQ1 path |
+|---|---|---|---|---|---|---|---|
+| dev laptop | i7-12700H | Alder Lake-P | ✓ | ✓ | **✓** | fused off | ✓ — but the reference build ran the `vpmaddubsw` fallback (§2.3) |
+| workstation | Ryzen 9 5900X | Zen 3 | ✓ | ✓ | ✗ | ✗ | ✓ |
+| second laptop | Ryzen 5 6600H | Zen 3+ (Rembrandt) | ✓ | ✓ | ✗ | ✗ | ✓ |
+| edge laptop | Ryzen 3 3200U | Zen+ (Picasso) | ✓ | ✓ | ✗ | ✗ | ✓ — but 2C/4T at 15 W, expect ~4–6× less prefill than the dev laptop at `-t 6` (PLAN accepts correctness only here) |
+| training box | Xeon E5-2690 v4 | Broadwell-EP | ✓ | ✓ | ✗ | ✓ (AVX512F/CD/BW/DQ/VL) | ✓ — its AVX-512 buys nothing for PTQ1_0 (no AVX-512 kernel), only for the Q4_K models |
+| teacher box (Linux) | not specified in PLAN | — | ? | ? | ? | ? | must be checked before it is used for inference |
+
+Every known machine can run the fast path, including the two that look like the weak links: Zen+ 3200U has
+AVX2/FMA3/F16C, and Broadwell-EP has AVX2 *and* AVX-512. Two consequences for packaging: a single
+AVX2-tier binary covers the whole fleet, and an AVX-512 build would only matter for the non-ternary
+models.
+
+### 2.3 AVX-VNNI is macro-gated, not compiler-gated
+
+`ptq1-avx2.inc` selects the dot like this:
+
+```c
+#if defined(PTQ1A_FORCE_MADD)   // test builds: the vpmaddubsw dot on a VNNI machine (identity of the two dots)
+#elif defined(__AVXVNNI__)      // _mm256_dpbusd_avx_epi32  (VEX AVX-VNNI)
+#else                           // _mm256_dpbusd_epi32      (EVEX, AVX-512 builds)
+```
+
+ggml's MSVC toolchain never defines `__AVXVNNI__` (its MSVC branch adds only `__AVX512VNNI__`, for the
+AVX-512 variant), so the reference builds ran the `vpmaddubsw` fallback **on a CPU that has AVX-VNNI**.
+Probed directly on this machine's MSVC 19.41.34120:
+
+| probe | result |
+|---|---|
+| `cl /EP probe.c /arch:AVX2` | `__AVX2__` ✓, `__AVXVNNI__` ✗ |
+| `cl /EP probe.c /arch:AVX10.1` | `warning D9002: unknown option` — MSVC has no AVX10 switch |
+| `cl /c dp.c /arch:AVX2`, using `_mm256_dpbusd_avx_epi32` | compiles |
+| `dumpbin /disasm dp.obj` | `vex vpdpbusd ymm0,ymm1,ymmword ptr [rbp+20h]` |
+
+So **clang is not required** — one define is enough:
+
+```powershell
+"-DCMAKE_C_FLAGS=/arch:AVX2 /D__FMA__ /D__F16C__ /D__AVXVNNI__"   # and drop /DPTQ1A_FORCE_MADD
+```
+
+Three caveats before anyone builds that:
+
+1. **It is a safe A/B**: the source documents the madd fallback as "the `vpmaddubsw` dot on a VNNI machine
+   (identity of the two dots)", so only speed can change.
+2. **The binary then requires AVX-VNNI** and would die with an illegal instruction on the 5900X, 6600H,
+   3200U and Xeon — i.e. 4 of 5 machines. That makes it a *variant* with runtime dispatch
+   (`-DGGML_CPU_ALL_VARIANTS=ON -DGGML_BACKEND_DL=ON`), never the single shipped binary.
+3. **The gain is small and unmeasured.** Only the dot changes; the base-3 trit decode (2× `vpmulhuw` +
+   2× `vpmullw` + shifts per 64 trits) dominates the loop and is untouched, and decode is partly
+   bandwidth-bound (25.3 GiB/s measured vs 34–37 GiB/s that Q4_K sustains on the same CPU). Estimate
+   single-digit to ~20–30 %, on a term worth 5–15 % of today's wait (§6.2).
 
 ## 3. Models
 
@@ -500,13 +584,70 @@ $b = "D:\Github\llama-prism\build-ptq1\bin\Release\llama-bench.exe"
    scored as a wrong one.
 6. The three-prompt quality numbers are too weak to select a model; PLAN Phase 1.2's ≥35-task suite is
    the right instrument, and this run changes nothing about that.
-7. **PQ2_0 has no fast CPU kernels either, and writing them looks tractable** — a follow-up worth
-   keeping in mind rather than doing: `PQ2_0` packs 2-bit fields (4 per byte, ~2.13 bpw, block 128 +
-   scale). Unpacking it is a shift/mask/`vpshufb` LUT problem, strictly easier than PTQ1_0's base-3
-   trits, which need the `vpmaddubsw` base-3 decode trick. The reusable half of `ptq1-fast.inc`
-   (per-thread repack into 8-row panels, Q8_0-style activation quantisation, K-sliced multi-token
-   blocking, `ptq1f_wsize` plumbing) is type-agnostic; only `ptq1f_unpack_block` + the dot would need a
-   PQ2_0 sibling. Expected effect if it mirrors PTQ1_0: CPU decode ~1.5× (more bytes than PTQ1_0 at the
-   same efficiency) and prefill ~3× (35.9 → ~100+ t/s), which would make PQ2_0-MTP the best *single*
-   format per machine instead of a GPU-only choice (§6.3). Not measured, and it does not beat "write the
-   Vulkan batched GEMM" or "turn thinking off" on payoff for psw.
+7. **PQ2_0 has no fast CPU kernels** (§11) — the follow-up that would make MTP usable on CPU-only
+   machines. Written up there with a reuse plan and acceptance criteria.
+
+## 11. Future task: fast CPU kernels for PQ2_0 (to make MTP usable without a GPU)
+
+Status: **not started, not scheduled.** Ranks below the Vulkan batched PTQ1_0 GEMM (§6.2) and
+thinking-off (§10.1) on payoff for psw, but above nothing else that is currently known.
+
+### 11.1 Why
+
+MTP at 4B/9B exists only as PQ2_0 (§3), and PQ2_0 has no fast CPU path — the openset kernels are
+gated on `GGML_TYPE_PTQ1_0`. Measured (§4), same 4.2 B / 9.2 B shapes:
+
+| 4B | prefill | decode | | 9B | prefill | decode |
+|---|---|---|---|---|---|---|
+| PTQ1_0 | 115.53 | 29.03 | | PTQ1_0 | 44.70 | 14.39 |
+| PQ2_0 | 35.85 | 19.69 | | PQ2_0 | 19.08 | 11.82 |
+
+That is a **3.2× prefill / 1.5× decode penalty** for the only artifact that carries an MTP head. So on a
+CPU-only machine the +70…+84 % decode win from MTP (§5) is unreachable: you can have PTQ1_0 (fast, no
+head) or PQ2_0+MTP (head, slow). Closing the gap would make **one** artifact the right choice on both
+backends instead of the GPU-only compromise in §6.3.
+
+### 11.2 What already exists and should be reused
+
+The scaffolding in `ptq1-fast.inc` is type-agnostic and is most of the work:
+
+| piece | what it does | reuse |
+|---|---|---|
+| `ptq1f_entry` list + `ptq1f_repack_rows` | per-thread repack of weights into 8-row panels, cached on the source pointer | as-is, new panel format |
+| `ptq1f_quantize_col` | Q8_0-identical activation quantisation into the planar layout (int8 + per-32 `dyv` + per-128 `A`) | as-is |
+| `ptq1f_gemm` / `ptq1f_gemm_tiled` | multi-token passes over 8 token-columns, 16-row blocks, K-sliced so the activation slice stays in L1 | as-is |
+| `ptq1f_wsize` + the `ggml_graph_plan` hunk in `ggml-cpu.c` | per-thread workspace sizing | as-is |
+| `ptq1f_applies` + the `PTQ1F_MIN`/mode ladder | dispatch condition, `GGML_PTQ1_FAST` modes | new type predicate |
+
+### 11.3 What must be written
+
+1. **`pq2f_unpack_block`** — read the real block layout first (`ggml-quants.c` / `ggml-common.h` in the
+   fork), not from assumption: PQ2_0 is reported as ~2.13 bpw with block 128, i.e. 2-bit slots plus
+   scale/offset bytes. Unpacking is shift/mask + `vpshufb` LUT to int8 codes — the *easy* half, since it
+   needs none of PTQ1_0's base-3 trick (`2× vpmulhuw + 2× vpmullw + shifts` per 64 trits).
+2. **The scale/offset term.** PTQ1_0's correction is `Σ_g scale[g] · A[g]` over per-128 activation sums.
+   If PQ2_0 is affine (`q = d·x + m`) rather than scale-only, the kernel needs a second per-block term
+   (`Σ A[g]` and a constant), which changes the inner loop and the workspace layout. **Check this before
+   designing anything** — it is the single biggest unknown.
+3. **A panel format for 2-bit fields**, and the PQ2_0 sibling of the `PTQ1A_DPBUSD` dot chain.
+
+### 11.4 Acceptance criteria (measured on the dev laptop CPU, `-t 6`, pp512/tg64)
+
+- prefill ≥ **90 t/s** on 9B PQ2_0-MTP (from 19.08; PTQ1_0 is 44.70) — i.e. at least PTQ1_0 parity at
+   ~22 % more bytes;
+- decode ≥ **28 t/s** (from 11.82; PTQ1_0 is 14.39);
+- then, with `--spec-type draft-mtp --spec-draft-n-max 2`, decode ≥ **40 t/s** on CPU — the MTP gain was
+   only ever measured on the Arc (§5); on CPU it is still an assumption;
+- correctness gate: `llama-perplexity --kl-divergence` against the stock PQ2_0 path on a fixed text, the
+   same method the branch TODO already lists for the PTQ1_0 modes (the kernels' identity property must
+   hold per mode, not just "it runs").
+
+### 11.5 Risks and non-goals
+
+- **Risk:** PQ2_0 may be an offset quantisation → extra per-block term (see 11.3.2), which weakens the
+  win and complicates the repack.
+- **Risk:** the 2-bit layout may not be panel-friendly (128 weights per block across 32 bytes needs a
+  byte-level transpose like PTQ1_0's 5-trit packing).
+- **Non-goal:** Vulkan work. PQ2_0 already has `mul_mat_vec*` shaders, and its prefill would need the
+  same batched GEMM that PTQ1_0 lacks (§6.2) — one shader effort, not two.
+- **Non-goal:** changing the shipped format decision. D6/D7 in the PLAN stand until this is measured.
