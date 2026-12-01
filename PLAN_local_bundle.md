@@ -1,6 +1,6 @@
 # PLAN: local (offline) inference bundle for `psw`
 
-Status: **agreed plan, not started (rev. 3 — targets regrounded; validator, tiers, locale, run modes settled).** Builds on the
+Status: **agreed plan, not started (rev. 4 — §2.2 redesigned: two-tool grep harness, validate-on-submit; targets, validator, tiers, locale, run modes settled).** Builds on the
 measurement record in `TODO_local_bundle.md`. All earlier planning notes (validation, training)
 are folded into this file.
 
@@ -19,7 +19,7 @@ Values: `NOT STARTED` · `IN PROGRESS` · `DONE` · `SKIPPED` · `BLOCKED`.
 |---|---|---|
 | 0 | Spikes and decision gates: 0.1 thinking on/off · 0.2 ternarization round-trip · 0.3 4B tool-calling · 0.4 dense lineage / small-specialist research | NOT STARTED |
 | 1 | Validation toolchain: 1.1 validator inside psw · 1.2 execution suite (easy/medium, bare/harness runner) | NOT STARTED |
-| 2 | Embedded harness: local provider, tools, knowledge index, repair loop, measurements | NOT STARTED |
+| 2 | Embedded harness: local provider, tools, knowledge corpus, repair loop, measurements | NOT STARTED |
 | 3 | Model: baselines, data pipeline, training, ternarization, escalation (conditional — only if Phase 2 plateaus) | NOT STARTED |
 | 4 | Engine binaries: reproducible builds, smoke tests, license hygiene (parallelizable with 1–3) | NOT STARTED |
 | 5 | psw integration and bundle: layout, offline first-run, backend selection, UX, acceptance | NOT STARTED |
@@ -38,6 +38,7 @@ Values: `NOT STARTED` · `IN PROGRESS` · `DONE` · `SKIPPED` · `BLOCKED`.
 | D6 | Untrained models: **both full-scale and ternary are evaluated**, PTQ1_0 is the intended ship format; a LoRA path produces a **Q4_K_M artifact first**, ternarization is a separate risk-gated step | LoRA cannot train on ternary GGUF. Re-ternarization (dense → PTQ1_0, Hadamard-rotated basis) is the riskiest step in the plan and gets an early throwaway spike (Phase 0.2). Ternary stays on the ladder because its payoff is real for CPU decode: AVX2 kernels + ~half the memory bandwidth ≈ 2× decode speed. But below ~2B parameters Q4 is already small and fast, so the small-specialist rung (§3.5) skips ternary entirely |
 | D7 | LoRA training happens on the **Xeon E5-2690V4 machine** (64 GB DDR4, RX 7800 XT 16 GB + RX 7600 XT 16 GB, HIP/ROCm installed) | Dedicated training box; validation/inference rigs stay free. Backup if RDNA3 QLoRA proves unusable: workstation RTX 3090 Ti (CUDA) or a rented cloud GPU (RTX 6000 Ada class) |
 | D8 | Engine = PrismML fork `ptq1-cpu` branch (existing decision, unchanged) | Measured: kernels worth 1.66–1.75× decode / ~4× prefill; Vulkan on Arc is 2.5–3× over patched CPU |
+| D9 | Harness tool set = **`search` (grep over a disk corpus) + `submit_command` (validate-on-submit)**; system prompt is fully procedural | Prefill wall: full cmdlet index ≈ 15–17k tokens vs ~300-token capped grep slices (measured: 681 cmdlets on the dev laptop). Grep leverages the model's existing coding-agent prior. Structural validation can't be skipped and saves a round-trip + double decode of the command. Small models can't calibrate confidence, so prompt rules are actions ("search each cmdlet you will use"), not judgments ("don't invent") |
 
 ## Targets (definition of done for the model question)
 
@@ -51,6 +52,7 @@ The earlier fixed ≥80 % gate was dropped as ungrounded. Targets are tiered and
   the harness fails (repair loop, candidates, clarifying question).
 - **Decisions ride on harness-mode metrics.** Every evaluation runs paired bare/harness (§1.2);
   ship / training / escalation gates use the harness numbers, bare is the attribution baseline.
+  Harness A/B arms: **search policy** (grounded-mandatory vs encouraged, §2.2) and thinking on/off (D5).
 - Validity is reported **both first-shot and post-repair** (≤2 repair rounds). Post-repair is the
   user-experienced number; first-shot is the diagnostic.
 - **Latency: a measured envelope, not a gate.** Recorded per machine (resident server + prefix
@@ -126,7 +128,7 @@ Go owns process spawn, JSON schema, timeouts, engine choice (`powershell.exe` fo
 runtime repair loop uses** — scoring must measure what ships. `util/validate.ps1` becomes a thin
 dev wrapper or is retired. Performance: powershell.exe spawn costs ~0.3–1 s, so the embedded script
 supports a **batch mode** (JSONL in → JSONL out, one process) for scoring runs, and per-command
-checks read the cached knowledge index instead of re-enumerating `Get-Command`.
+checks read the cached knowledge corpus instead of re-enumerating `Get-Command`.
 
 Layers, with JSON output:
 
@@ -200,7 +202,7 @@ Every task must be fixture-able without admin rights.
 **Prompts are English-only; the environment is ru-RU Windows** — locale robustness, not ru prompts:
 service display names, error text and date formats are localized, while cmdlet/parameter/property
 names and service `Name` are invariant. Asserts and fixtures key on invariant names (`Spooler`,
-never the localized display name), never on output text; the knowledge index keys on `Name`;
+never the localized display name), never on output text; the knowledge corpus keys on `Name`;
 validator problems are structured codes (1.1), so tool round-trips are locale-proof.
 
 Every run pins sampler settings + seed (bench already uses seed 42) and records them, so scores
@@ -224,45 +226,116 @@ human-review verdicts on all mechanically-decidable rows, with zero human input.
   not "no new protocol":** the current `Client.ChatCompletion(ctx, model, []Message) (string, error)`
   has no tools parameter, no `tool` role and is single-shot — it needs extending (or a richer
   local-only interface) for multi-turn tool calling; `internal/prompt/system.go` currently *forbids*
-  tool tags and must gain a harness prompt; the response parser changes. **Decide the final-answer
-  format**: a `submit_command` tool vs. keeping `<command>` XML as the final turn (the user-facing
-  copy/exec flow in `internal/cli/root.go` consumes it).
+  tool tags and must gain a harness prompt; the response parser changes. **Final-answer format (decided, D9)**: the accepted `submit_command` tool call *is* the final answer;
+  the user-facing copy/exec flow in `internal/cli/root.go` consumes its arguments. No `<command>` XML
+  in harness mode.
 - `util/bench`'s `command_close_sec` (time until `</command>`) becomes meaningless under tool calling —
-  replace with **time-to-final-command** before Phase 2.5 scoring.
-- New `internal/powershell` package: environment probing, knowledge index, validator invocation
+  replace with **time-to-final-command** (time until the first *accepted* `submit_command`) before
+  Phase 2.5 scoring.
+- New `internal/powershell` package: environment probing, knowledge corpus, validator invocation
   (the shell abstraction seam anticipated in `TODO_local_bundle.md`; bash sibling comes in the
   deferred Linux phase).
 
-### 2.2 Tools (OpenAI function-calling schema, per D4)
+### 2.2 Tools (OpenAI function-calling schema, per D4/D9)
 
-Small, known-format tool set — the model is trained to recognize exactly this shape:
+**Two tools only.** The design driver is the prefill/round-trip envelope (REPORT §6.2): the dev laptop
+has **681 cmdlets** — names alone ≈ 3.9k tokens (≈18 s prefill on Arc PTQ1_0, ≈34 s CPU), names +
+synopses ≈ 15–17k (70–80 s Arc), one full manual 2–4k. None of that can enter context. The corpus lives
+on disk (§2.3); only capped grep slices (~150–300 tokens) are injected. Every round-trip also costs
+decode (~25–60 tokens per tool call at 29–60 t/s), so the tool set minimizes **rounds**, not just tokens.
 
 | tool | purpose | notes |
 |---|---|---|
-| `list_commands` | filtered local knowledge index: cmdlets + parameter names/aliases for the task domain | direct fix for invented cmdlets |
-| `get_help` | trimmed parameter metadata for the parameters the request implies | **offline trap:** on a clean machine `Get-Help` returns auto-generated stubs unless help files were downloaded (`Update-Help` needs network). Serve `Get-Command` metadata / reflection instead, or ship help files in the bundle. Never dump whole pages — prefill is latency |
-| `validate_command` | run the 1.1 static validator, return its JSON errors | the repair-loop backbone |
+| `search(pattern, before=0, after=0)` | regex grep over the knowledge corpus (§2.3): command index, parameter lines, recipes | case-insensitive; plain-text result lines (grep prior, not JSON); **auto-expand**: a pattern matching exactly one command name gets that command's parameter lines appended (capped ~250 tokens) — collapses "search index → read card" into one round-trip; hard cap ~20 lines / ~300 tokens, then `[N more matches — refine pattern]`; identical repeat searches return the cached result + a note; harness caps at 3 searches/request, then nudges to submit. Regex alternation (`Get-Process\|Get-Service`) covers several cmdlets in one call |
+| `submit_command(command, explanation?)` | **the only exit** — deliver the final command; the harness runs the §1.1 validator on every submit | errors → returned as the tool result, model fixes and re-submits (the repair loop, §2.4); OK → command delivered to the user, loop ends; warnings (risk flags) are surfaced to the user, not looped on. Validation is **structural, not prompt-mandated** — it cannot be skipped or faked. Saves a round-trip and the double decode of the command vs. a separate `validate_command` + final turn |
 
-System prompt carries an **environment block** (OS build, PS version, module list, drives, cwd) and
-**strongly mandates**: check `validate_command` before finalizing; on errors, fix and re-validate.
+This replaces the earlier `list_commands` / `get_help` / `validate_command` trio. The grep shape is
+deliberate: local models already have a strong grep/regex/context-lines prior from coding-agent
+training data (observed in the pi-vcc-mini fork), so the tool leverages existing behavior instead of
+teaching a query DSL. Phase 0.3 freezes this exact schema before any teacher data is generated.
 
-### 2.3 Knowledge index
+**System prompt** (~200 tokens, static prefix; **fully procedural** — no rule may depend on the model
+assessing its own confidence, which is poorly calibrated at 4B: it hallucinates confidently, so
+"don't invent" is unenforceable by the model, "search each cmdlet you will use" is an action):
 
-Built once per machine (cached, invalidated on module changes) from **`Get-Command` metadata /
-reflection — always available offline**, not `Get-Help` content: every cmdlet with parameters/aliases,
-module list, PS/OS version, drive list. Query results are injected per request via `list_commands`
-(50–150 relevant tokens), not guessed by the model.
+```
+You are psw. Output: one PowerShell command, PS 5.1-compatible.
 
-### 2.4 Verify → repair loop
+Tools:
+- search(pattern): regex grep over the PowerShell knowledge base (commands,
+  parameters, recipes). Case-insensitive. Optional: before, after (context lines).
+- submit_command(command): deliver the command. The harness validates it.
+  Errors -> fix and submit again. OK -> stop.
 
-On validator failure: append the error JSON as the tool result (native tool-call round-trip, the
-format the model was trained on), let the model iterate. Max 2 repair rounds, then fall back to
-presenting candidates / a clarifying question instead of a confident wrong command.
+Steps:
+1. Choose the cmdlets for the task.
+2. search each of them. Use names and parameters from the results.
+3. Write one command. No PS7 syntax (?:, ??, -Parallel). No filters the user
+   did not ask for.
+4. submit_command.
+
+Think in 1-3 sentences before acting. Max 3 searches.
+```
+
+- Search policy: **grounded-mandatory** ("search each cmdlet you will use") is the default hypothesis;
+  the encouraged variant ("prefer searching over guessing", submit-gate as safety net) is the A/B arm
+  in §2.5. Caps (3 searches, 2 repairs) are enforced by the harness, never trusted to the prompt.
+- **Environment block stays tiny** (~40 tokens: PS version/edition, OS build). Module list, drives,
+  services live in the searchable corpus (§2.3), not the prompt — a prompt-injected module list costs
+  200+ tokens for something the model can grep.
+- **Prefix-cache ordering**: `[static prompt + tool schemas] → [machine env, stable per machine] →
+  [cwd + user request]`. Volatile tokens last, so the resident server's prefix cache (§2.1) hits
+  maximally; per-request prefill is only the new suffix (request + tool results + repair rounds).
+
+### 2.3 Knowledge corpus (the grep target for `search`)
+
+Built once per machine (cached, invalidated on module changes). Three layers, **every line
+self-contained** so any grep hit is interpretable without surrounding context:
+
+- **Index** — one line per command: `Get-ChildItem [Management] : gets files and folders in a location`.
+  Names/aliases/types from **`Get-Command` reflection — always available offline**; the English
+  one-line descriptions are **shipped curated text**, not harvested: on ru-RU machines `Get-Help`
+  synopses are localized, and on a clean machine they are auto-generated stubs anyway (`Update-Help`
+  needs network — the offline trap).
+- **Parameter lines** — `Get-ChildItem -Filter <String> : server-side wildcard filter, faster than -Include`.
+  Reflection for names/types/aliases + curated descriptions; common parameters included.
+- **Recipes** — ~20–40 curated canonical one-liners for the observed failure families (directory sizes,
+  human-readable formatting, date math, port→PID→process, archive exclusions…). The REPORT §8 failures
+  are **idiom failures, not existence failures** — recipes fix them mechanically, and double as the
+  canonical exemplars that seed teacher style (§3.2 and the style-drift risk row).
+
+Machine state (installed modules, drives, services keyed on invariant `Name`) is appended as searchable
+lines, rebuilt per machine — never prompt-injected. Corpus size is decoupled from prefill: ~100k tokens
+on disk is fine; only capped hits enter context. The validator (§1.1) reads the same index for its
+existence checks and nearest-match suggestions (§2.4).
+
+### 2.4 Verify → repair loop (driven by submit rejections)
+
+On validator failure the `submit_command` call is rejected: the harness returns the problems as the
+tool result (native tool-call round-trip, the format the model was trained on); the model fixes and
+re-submits. Max 2 repair rounds, then fall back to presenting candidates / a clarifying question
+instead of a confident wrong command. Identical re-submits after rejection count as a repair round;
+two identical rejections break to the fallback early.
+
+**What the model sees** is a rendered English message with a nearest-match suggestion, generated by
+the harness from the index — not bare codes, not localized PowerShell error text:
+
+```
+REJECTED (2 problems):
+1. Get-Date has no parameter -DayOffset. Closest: -Day, -Date.
+2. FileInfo has no property 'Size'. Use 'Length'.
+Fix and submit again.
+```
+
+Every observed hallucination (REPORT §8: `PSIsDirectory`→`PSIsContainer`, `.Size`→`Length`,
+`-DayOffset`→`-Day`) is edit-distance 1–3 from a real name; an inline suggestion makes repair a
+one-shot fix **without another search round-trip**. The structured JSON (`{cmdlet, parameter, problem}`
+codes, §1.1) is kept alongside for scoring and stays locale-proof on ru-RU machines.
 
 ### 2.5 Measure, don't argue
 
 Run the Phase 1 suite after every harness change, **paired bare vs harness** (§1.2): 4B and 9B,
-thinking on and off, CPU and Vulkan. Record in `util/results/` with machine id, mode, sampler
+thinking on and off, CPU and Vulkan, both search-policy arms (§2.2). Record in `util/results/` with machine id, mode, sampler
 settings and seed. **Gate (harness mode)**: easy tier at ~100 % and acceptable medium-tier results
 decide whether Phase 3 is needed at all; report first-shot and post-repair separately, and the
 latency/repair cost of the harness vs bare.
@@ -283,8 +356,8 @@ latency/repair cost of the harness vs bare.
 - Seeds: real `psw` usage + the suite's task families (never the suite tasks themselves —
   the eval slice is **instance-disjoint, family-balanced, and frozen**).
 - Teacher: **Qwen3.8-Flash-Next** generates SFT samples **in the harness format frozen after
-  Phase 0.3 / Phase 2** — i.e. including the tool-call round-trips (`list_commands` / `get_help` /
-  `validate_command` / repair), so the student learns to use the harness, not to replace it.
+  Phase 0.3 / Phase 2** — i.e. including the tool-call round-trips (`search` / `submit_command` /
+  repair rejections), so the student learns to use the harness, not to replace it.
   Multiple samples per prompt for diversity.
 - **Teacher gates before mass generation**: (a) teacher scores ≥95 % on the Phase 1 suite in harness
   format — capability on *this* task, not benchmark adjectives; (b) a 50-sample pilot estimates
@@ -346,7 +419,7 @@ instance-disjoint eval is what catches overfitting to the training families.
 
 - [ ] Bundle layout next to `psw.exe`: `engine/` (binaries), `models/` (GGUF + mmproj if kept),
       `index/` (machine knowledge cache location), versions pinned in a manifest.
-- [ ] First-run: build the knowledge index; no network calls anywhere (`psw` local mode works
+- [ ] First-run: build the knowledge corpus; no network calls anywhere (`psw` local mode works
       with networking disabled — test it).
 - [ ] Runtime backend selection: Vulkan when a usable GPU is present, CPU otherwise, with explicit
       fallback on Vulkan failure. (PTQ1_0 Vulkan on non-Arc GPUs is unmeasured until Phase 4 smoke.)
