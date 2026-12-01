@@ -1,191 +1,81 @@
-# REPORT: local model bench — CPU vs Arc A550M, PTQ1_0 vs Q4_K_M, MTP/DFlash
+# REPORT: local model bench — CPU vs Arc A550M, ternary PTQ1_0 / PQ2_0, Q4_K_M, MTP/DFlash
 
-Measurement record for the "why is a 4B at ~1.75 bpw so slow" question and for the model ladder in
-`PLAN_local_bundle.md`. Everything below was measured on this machine, sequentially (one process at a
-time, no builds or downloads running). Raw logs and result files are listed in §9.
+Answers two questions: what the ternary formats actually cost per backend, and which model/format the psw
+bundle should ship. Measured on two machines (a 12-core Intel laptop with an Arc A550M, and a Ryzen 9
+5900X workstation), with every number attributed to a machine, a binary, an env configuration and a
+session. Derived quantities (GFLOP/s, effective bandwidth, GPU/CPU scaling) are computed from the tables
+in this document only, so the document is self-consistent: there are no numbers here that were superseded
+by a later run.
 
 ---
 
-## 1. Machine setup
+## 1. Machines, binaries, protocol
 
-| item | value |
-|---|---|
-| CPU | 12th Gen Intel Core i7-12700H, 14C/20T (6 P-cores + 8 E-cores), **AVX2 + AVX-VNNI, no AVX-512** |
-| RAM | 24 GB |
-| GPU | Intel Arc A550M (Vulkan1, discrete, `rebar: 1`, `int dot: 1`, `matrix cores: none` = Xe1/DG2, **no DPAS**) |
-| iGPU | Intel Iris Xe (Vulkan0, UMA) — detected, not used |
-| OS | Windows 11 10.0.26300 |
-| toolchain | MSVC 19.41.34120.0 (no clang-cl/LLVM), Vulkan SDK 1.4.3570, CMake 3.28.1 |
-| CPU threads for all CPU runs | `-t 6` (P-cores only, project convention) |
-| driver mode | Intel proprietary Windows Vulkan driver |
+### 1.1 Machines
 
-Consequence of the toolchain: the PTQ1 kernels build with `PTQ1A_FORCE_MADD` (no `vpdpbusd`), because
-`vpdpbusd` is only emitted by a clang build. See §6.1 — this matters for the CPU prefill ceiling.
+| item | dev laptop | workstation |
+|---|---|---|
+| CPU | 12th Gen Intel Core i7-12700H, 14C/20T (6 P-core + 8 E-core), **AVX2 + AVX-VNNI, no AVX-512** | Ryzen 9 5900X, 12C/24T (Zen 3, 2 CCD), **AVX2, no AVX-512, no VNNI** |
+| RAM | 24 GB = **8 GB @4800 + 16 GB @5600** (both at 4800, flex mode: 16 GB dual-channel + 8 GB single) | matched DDR4 dual-channel |
+| GPU | Intel Arc A550M (Vulkan1): `rebar 1`, `int dot 1`, `matrix cores none` (Xe1/DG2, no DPAS); iGPU Iris Xe (Vulkan0, UMA) detected, unused | none used |
+| OS | Windows 11 10.0.26300 | Windows 11 |
+| toolchain | MSVC 19.41.34120.0, Vulkan SDK 1.4.3570, CMake 3.28.1 | MSVC 19.44 |
+| CPU threads | `-t 6` (P-cores only), pinned to one thread per P-core from 2026-12-01: `-C 0x555 --cpu-strict 1` | `-t 12` |
 
-## 2. Engines used
+The laptop is the reference machine: it is the only one with a GPU, and the only one with
+both the stock and the patched CPU kernels measured back to back.
 
-| arm | binary | source | commit | notes |
-|---|---|---|---|---|
-| CPU | `D:\Github\llama-prism\build-ptq1\bin\Release` | `kapojko/llama.cpp` `ptq1-cpu` | `3e6e85f6f` | `43f31f4` + openset PTQ1 kernels (`36b99d75b`) + mul_mat hook (`3e6e85f6f`); `-DGGML_VULKAN=OFF`, `/arch:AVX2 /D__FMA__ /D__F16C__ /DPTQ1A_FORCE_MADD` |
-| Arc | `D:\Github\llama-prism\build-ptq1-vk\bin\Release` | same branch | `7a0be8774` | identical code + `-DGGML_VULKAN=ON`; `7a0be8774` is `3e6e85f6f` + a docs-only commit. One binary, both backends |
-| (rejected) | `D:\Github\llama-prism\build` | fork `prism` | **`e3de71522`** | the pre-existing "Vulkan arm". Cannot load *any* model in this report: `git show e3de71522:src/llama-arch.cpp` has no `qwen35`, `gemma4` or `dflash`. Also has no PTQ1 CPU kernels |
+### 1.2 Binaries
 
-`GGML_PTQ1_FAST` defaults to `7` (max); no env var was set. Verified live by the smoke test
-(4B PTQ1_0: CPU `pp64 88.4 / tg16 23.7`; Arc `pp64 155.5 / tg16 60.0`) — with the patch off the same
-model measures ~11/8.7.
+| arm | binary | what it is |
+|---|---|---|
+| CPU | `D:\Github\llama-prism\build-ptq1\bin\Release` | branch `ptq1-cpu` @ `1afe22b9f`, `-DGGML_VULKAN=OFF`, `-DLLAMA_CURL=OFF`, `-DLLAMA_BUILD_TESTS=OFF`, `CMAKE_C_FLAGS=/arch:AVX2 /D__FMA__ /D__F16C__ /DPTQ1A_FORCE_MADD`, `CMAKE_CXX_FLAGS=/arch:AVX2`; `GGML_NATIVE=ON`, `GGML_OPENMP=ON`, `BUILD_SHARED_LIBS=ON`, `GGML_CPU_ALL_VARIANTS=OFF`, `GGML_BACKEND_DL=OFF` |
+| GPU | `D:\Github\llama-prism\build-ptq1-vk\bin\Release` | same source and flags, `-DGGML_VULKAN=ON` |
 
-**Consequence:** the Arc numbers in `TODO_local_bundle.md` (217/60, 114/43, 29/9.3 t/s) cannot have come
-from the binary in `build\`. They are not reproducible from anything in the repo and should be treated as
-unattributed until replaced — the numbers in §4 are the checked ones.
+`1afe22b9f` = fork base `43f31f400` (`PrismML-Eng/llama.cpp`, `prism`) + `36b99d75b` (PTQ1_0 AVX2 kernels
+ported from openset-llm) + `3e6e85f6f` (two hooks in `ggml-cpu.c`) + `7a0be8774` (docs) + `5220ee6de`
+(opt-in AVX2 PQ2_0 repack/gemv) + `670bae6cd`,`1afe22b9f` (docs). The same branch was built on the
+workstation with MSVC 19.44.
 
-**Reproduction check against the old record** (done after the fact, worth keeping next to the above):
+**Rule that came out of the cross-machine check, and that every CPU number below obeys:** a CPU
+measurement must come from a **Vulkan-OFF build**. In a Vulkan-enabled binary, `-ngl 0` alone does not
+keep the graph on the CPU — `cparams.op_offload` defaults to on, so whole ops can execute on the device,
+and the resulting "CPU, threads=N" row is a GPU-assisted number. `-nopo 1` (`--no-op-offload`) is the
+switch that turns that off if a Vulkan binary must be used.
 
-| model | TODO record, pp/tg | this run, pp/tg | delta |
-|---|---|---|---|
-| 4B CPU | 82.8 / 24.0 | 115.53 / 29.03 | **+39 % / +21 %** |
-| 9B CPU | 47.2 / 14.5 | 44.70 / 14.39 | −5 % / −1 % |
-| 27B CPU ¹ | 13.9 / 4.8 | 13.04 / 4.75 | −6 % / −1 % |
-| 4B Arc | 217.3 / 60.3 | 217.01 / 60.15 | −0.1 % / −0.2 % |
-| 9B Arc | 114.1 / 43.4 | 113.79 / 43.93 | −0.3 % / +1.2 % |
-| 27B Arc ¹ | 29.0 / 9.3 | 32.34 / 13.87 | +11.5 % / **+49 %** |
+### 1.3 Bench protocol
 
-¹ flagged in the TODO as measured before the branch was rebased.
-
-So the *values* in the old record are corroborated — 4B/9B on the Arc reproduce to within 1.5 %, CPU
-9B/27B within 6 % — even though no binary in the repo can be shown to have produced them. The 27B Arc
-decode gain is MTP, which the old record did not use (13.87 no-spec vs 21.5 with `draft-mtp`).
-**The one genuine disagreement is CPU 4B prefill**: 82.8 → 115.53 t/s (+39 %), unexplained without an
-A/B on the old base. The likely cause is the base commit moving `e3de715` → `43f31f4`: the fork gained
-the `concat_f32`/`get_rows_f32` row-splitting that made openset's own `GET_ROWS`/`CONCAT` patches
-redundant (`3e6e85f6f`), i.e. the newer base already parallelises more of that small model's graph.
-
-### 2.1 Build commands (replicable on another machine)
-
-Prerequisites: git, CMake ≥ 3.28, **VS 2022 with the C++ workload** (MSVC 19.41 here), and for the
-Vulkan arm a **Vulkan SDK** providing `glslc` (1.4.3570 here). No clang/LLVM is required — the kernels
-have an MSVC path. `util/ggufinfo.py` is stdlib-only Python.
-
-```powershell
-git clone https://github.com/kapojko/llama.cpp D:\Github\llama-prism
-cd D:\Github\llama-prism
-git checkout ptq1-cpu   # 7a0be8774 = fork base 43f31f4 + PTQ1_0 kernels + mul_mat hook
+```
+llama-bench  -m <model>  -p 512 -n 64  -r 3  -fa on  -o md
+CPU arm:  -ngl 0   -t 6 -C 0x555 --cpu-strict 1        (workstation: -t 12, no mask)
+GPU arm:  -ngl 99 -dev Vulkan1 -t 6                    (build-ptq1-vk)
 ```
 
-**CPU arm** (the "CPU" column of §4 — commit `3e6e85f6f`):
+One process per arm, one arm at a time, no builds or downloads during a session. From 2026-12-01 every
+arm is preceded by a log line carrying argv, env vars, binary path and timestamp — `llama-bench` does not
+print its own command line, and that is how an unattributable "before" number appears in older notes.
+Env switches used: `GGML_PTQ1_FAST` (`7` default / `0` = the fork's own kernel), `GGML_PQ2_REPACK_AVX2`
+(`1` = opt-in AVX2 PQ2_0 path), `PQ2_SGEMM` (`0` = fork's tiled PQ2_0 GEMM off).
 
-```powershell
-cmake -S D:\Github\llama-prism -B D:\Github\llama-prism\build-ptq1 `
-      -DGGML_VULKAN=OFF -DLLAMA_CURL=OFF -DLLAMA_BUILD_TESTS=OFF `
-      "-DCMAKE_C_FLAGS=/arch:AVX2 /D__FMA__ /D__F16C__ /DPTQ1A_FORCE_MADD" `
-      "-DCMAKE_CXX_FLAGS=/arch:AVX2"
-cmake --build D:\Github\llama-prism\build-ptq1 --config Release -j 14
-```
+Measurement limits, measured rather than assumed:
 
-**CPU + Vulkan arm** (the "Arc" column of §4 — commit `7a0be8774`; the *only* difference is
-`-DGGML_VULKAN=ON`):
+- **The 4B prefill row is the noisy one.** Same command, two pinned arms, one session: 80.44 ± 0.07 and
+  86.21 ± 8.22 t/s. Unpinned (`-t 6`, mask 0): 85.11 ± 11.48. The 4B `pp512` takes ~6 s per rep, which
+  fits in the turbo budget, so it carries a ~±5 % session-level spread on top of the rep spread.
+  Pinning does not change the mean much (it costs ~6 % here) but it removes the ±11 % tail. All 4B
+  numbers in §4.1 are pinned; 9B and larger are stable either way (9B: 43.77 vs 44.70 across sessions).
+- Every number is a **single session** value; nothing was repeated on a different day except where two
+  rows are shown.
+- The laptop's memory is asymmetric (§1.1), so it is a fine platform for *within-machine* deltas and a
+  bad one for comparing absolute decode t/s against the workstation.
+- The workstation numbers are single-session, single-run (`-r 2`), and its absolute values are **not**
+  self-consistent across that session's own runs (§4.2); only within-session ratios are used. It has
+  no GPU, so nothing in §5 depends on it.
+- No CPU number in this document was taken from a Vulkan-enabled binary.
 
-```powershell
-cmake -S D:\Github\llama-prism -B D:\Github\llama-prism\build-ptq1-vk `
-      -DGGML_VULKAN=ON -DLLAMA_CURL=OFF -DLLAMA_BUILD_TESTS=OFF `
-      "-DCMAKE_C_FLAGS=/arch:AVX2 /D__FMA__ /D__F16C__ /DPTQ1A_FORCE_MADD" `
-      "-DCMAKE_CXX_FLAGS=/arch:AVX2"
-cmake --build D:\Github\llama-prism\build-ptq1-vk --config Release -j 14
-```
+---
 
-Both invocations were re-read from the resulting `CMakeCache.txt` when writing this section, so the
-flags above are the ones that actually produced the binaries: `BUILD_SHARED_LIBS=ON`,
-`GGML_NATIVE=ON`, `GGML_OPENMP=ON`, `LLAMA_CURL=OFF`, `LLAMA_BUILD_TESTS=OFF`, generator
-`Visual Studio 17 2022`, `CMAKE_C_FLAGS=/arch:AVX2 /D__FMA__ /D__F16C__ /DPTQ1A_FORCE_MADD`,
-`CMAKE_CXX_FLAGS=/arch:AVX2`. (`GGML_NATIVE=ON` overrides the arch flags for ggml-cpu objects; that is
-how the reference builds were made. For a portable binary on an older CPU, drop it and keep
-`/arch:AVX2`.) The same recipe, with the reasoning behind each flag, is in
-`D:\Github\llama-prism\TODO_ptq1-avx2-windows.md` §4.
-
-`PTQ1A_FORCE_MADD` pins the `vpmaddubsw` dot. It is **not** needed for correctness, and **not** because
-`vpdpbusd` needs clang: the kernel selects the faster dot under `#elif defined(__AVXVNNI__)`, a macro
-MSVC never defines, so the fallback is taken regardless. §2.3 shows how to get `vpdpbusd` out of MSVC
-anyway, and §2.2 lists which machines in the fleet can run the fast path at all.
-
-Binaries land in `build-*/bin/Release/`. They are **shared-library builds**: `llama-server.exe` is a
-~10 KB launcher and the work is in `ggml-cpu.dll` / `ggml-vulkan.dll` / `llama.dll` / `*-impl.dll`.
-Copy the whole directory, never just the `.exe`. The Vulkan SDK's `glslc` is invoked at build time to
-generate ~1 500 shader variants — that step is the bulk of the ~20 min Vulkan build.
-
-Sanity checks:
-
-```powershell
-& build-ptq1-vk\bin\Release\llama-bench.exe --version        # commit hash + MSVC version
-& build-ptq1-vk\bin\Release\llama-bench.exe --list-devices   # Vulkan0/iGPU, Vulkan1/Arc
-
-# the PTQ1 fast path is ON by default (GGML_PTQ1_FAST=7); 30-second proof:
-& build-ptq1\bin\Release\llama-bench.exe -m <4B-PTQ1_0.gguf> -p 64 -n 16 -r 1 -t 6 -ngl 0 -fa on
-#   expect ~88 pp / ~24 tg on this CPU;  with $env:GGML_PTQ1_FAST=0 expect ~11 / ~8.7
-```
-
-### 2.2 CPU compatibility: which machines can run the fast path
-
-The only PTQ1_0 CPU kernel in this branch (`ptq1-avx2.inc`) requires **AVX2 + FMA + F16C**; AVX-VNNI is an
-optional faster dot. **AVX-512 is not used at all**: `ptq1-panel.inc` / `ptq1-vbmi.inc` were deliberately
-not ported (`36b99d75b`), so `GGML_PTQ1_FAST=7` degrades to the AVX2 kernel on any host.
-
-Machines from `PLAN_local_bundle.md` §"Machine fleet":
-
-| machine | CPU | μarch | AVX2 | FMA/F16C | AVX-VNNI | AVX-512 | fast PTQ1 path |
-|---|---|---|---|---|---|---|---|
-| dev laptop | i7-12700H | Alder Lake-P | ✓ | ✓ | **✓** | fused off | ✓ — but the reference build ran the `vpmaddubsw` fallback (§2.3) |
-| workstation | Ryzen 9 5900X | Zen 3 | ✓ | ✓ | ✗ | ✗ | ✓ |
-| second laptop | Ryzen 5 6600H | Zen 3+ (Rembrandt) | ✓ | ✓ | ✗ | ✗ | ✓ |
-| edge laptop | Ryzen 3 3200U | Zen+ (Picasso) | ✓ | ✓ | ✗ | ✗ | ✓ — but 2C/4T at 15 W, expect ~4–6× less prefill than the dev laptop at `-t 6` (PLAN accepts correctness only here) |
-| training box | Xeon E5-2690 v4 | Broadwell-EP | ✓ | ✓ | ✗ | ✓ (AVX512F/CD/BW/DQ/VL) | ✓ — its AVX-512 buys nothing for PTQ1_0 (no AVX-512 kernel), only for the Q4_K models |
-| teacher box (Linux) | not specified in PLAN | — | ? | ? | ? | ? | must be checked before it is used for inference |
-
-Every known machine can run the fast path, including the two that look like the weak links: Zen+ 3200U has
-AVX2/FMA3/F16C, and Broadwell-EP has AVX2 *and* AVX-512. Two consequences for packaging: a single
-AVX2-tier binary covers the whole fleet, and an AVX-512 build would only matter for the non-ternary
-models.
-
-### 2.3 AVX-VNNI is macro-gated, not compiler-gated
-
-`ptq1-avx2.inc` selects the dot like this:
-
-```c
-#if defined(PTQ1A_FORCE_MADD)   // test builds: the vpmaddubsw dot on a VNNI machine (identity of the two dots)
-#elif defined(__AVXVNNI__)      // _mm256_dpbusd_avx_epi32  (VEX AVX-VNNI)
-#else                           // _mm256_dpbusd_epi32      (EVEX, AVX-512 builds)
-```
-
-ggml's MSVC toolchain never defines `__AVXVNNI__` (its MSVC branch adds only `__AVX512VNNI__`, for the
-AVX-512 variant), so the reference builds ran the `vpmaddubsw` fallback **on a CPU that has AVX-VNNI**.
-Probed directly on this machine's MSVC 19.41.34120:
-
-| probe | result |
-|---|---|
-| `cl /EP probe.c /arch:AVX2` | `__AVX2__` ✓, `__AVXVNNI__` ✗ |
-| `cl /EP probe.c /arch:AVX10.1` | `warning D9002: unknown option` — MSVC has no AVX10 switch |
-| `cl /c dp.c /arch:AVX2`, using `_mm256_dpbusd_avx_epi32` | compiles |
-| `dumpbin /disasm dp.obj` | `vex vpdpbusd ymm0,ymm1,ymmword ptr [rbp+20h]` |
-
-So **clang is not required** — one define is enough:
-
-```powershell
-"-DCMAKE_C_FLAGS=/arch:AVX2 /D__FMA__ /D__F16C__ /D__AVXVNNI__"   # and drop /DPTQ1A_FORCE_MADD
-```
-
-Three caveats before anyone builds that:
-
-1. **It is a safe A/B**: the source documents the madd fallback as "the `vpmaddubsw` dot on a VNNI machine
-   (identity of the two dots)", so only speed can change.
-2. **The binary then requires AVX-VNNI** and would die with an illegal instruction on the 5900X, 6600H,
-   3200U and Xeon — i.e. 4 of 5 machines. That makes it a *variant* with runtime dispatch
-   (`-DGGML_CPU_ALL_VARIANTS=ON -DGGML_BACKEND_DL=ON`), never the single shipped binary.
-3. **The gain is small and unmeasured.** Only the dot changes; the base-3 trit decode (2× `vpmulhuw` +
-   2× `vpmullw` + shifts per 64 trits) dominates the loop and is untouched, and decode is partly
-   bandwidth-bound (25.3 GiB/s measured vs 34–37 GiB/s that Q4_K sustains on the same CPU). Estimate
-   single-digit to ~20–30 %, on a term worth 5–15 % of today's wait (§6.2).
-
-## 3. Models
-
-Inventory from `util/ggufinfo.py` (GGUF headers only, no inference):
+## 2. Models
 
 | label | arch | params | file size | quant | spec head |
 |---|---|---|---|---|---|
@@ -198,10 +88,22 @@ Inventory from `util/ggufinfo.py` (GGUF headers only, no inference):
 | Nemotron-3.5-Bolt-E4B-Q4_K_M | gemma4 | 7.518 B, of which a **3.49 B Q8_0 per-layer-embedding table** → ≈4 B active | 5.74 GiB | Q4_K/Q6_K/Q8_0 | DFlash sidecar (separate, 0.36 B BF16) |
 | Bonsai-2.5-27B-PTQ1_0-mtp | qwen35 | 27.32 B | 5.79 GiB (1.75 bpw) | PTQ1_0 + Q4_0 head | **in-file** |
 
-### 3.1 Where the weights come from (Hugging Face)
+Facts that shape the results:
 
-All sources verified to exist at write time; the local `D:\Models\<owner>--<repo>` folders mirror these
-repos.
+- **PTQ1_0 and MTP are mutually exclusive for Bonsai 4B/9B.** The Hub MTP file is a complete *PQ2_0*
+  model with the head built in ("its weights are identical to `…-PQ2_0.gguf`, plus the head"). There is
+  no PTQ1_0+MTP file for 4B/9B and no head-graft tool in the fork. So "PTQ1_0 or MTP" is a real choice
+  at 4B/9B; 27B ships both.
+- **PQ2_0 has a fast CPU path** — the fork's own (`vec_dot_pq2_0_q8_0` / `_q8_K`, `tinyBLAS_PQ2K_AVX`),
+  plus the opt-in AVX2 repack added in `5220ee6de`. §3.2 quantifies both.
+- A PQ2_0 row whose width is not a multiple of 256 (`ggml_cpu_pq2_needs_q8_0()`) silently drops to the
+  Q8_0 activation dot instead of the faster Q8_K one. Not hit by the models above (hidden 2560 / 4096).
+- Nemotron's `Q8_0` 3.49 B tensor is a lookup table, not per-token weights — its bandwidth and GFLOP/s
+  figures in §9 are therefore not comparable to the other rows and are marked.
+
+### 2.1 Where the weights come from (Hugging Face)
+
+All sources verified to exist at write time; the local `D:\Models\<owner>--<repo>` folders mirror these.
 
 | label in this report | HF repo | file |
 |---|---|---|
@@ -215,66 +117,264 @@ repos.
 | Nemotron DFlash drafter | https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB-DFlash | `Nemotron-3.5-Bolt-E4B-DFlash-BF16.gguf` |
 | Ornith-1.5-9B-Q4_K_M | https://huggingface.co/ornith-ai/Ornith-1.5-9B-GGUF | `Ornith-1.5-9B-Q4_K_M.gguf` |
 
-Download with the layout used here, e.g.:
+The `prism-ml` repos ship `SHA256SUMS` — verify after download; the others do not.
+
+Drafters that exist but are **not** measured here: Bonsai-2-4B `DFlash2-BF16` (1.47 GiB, hub card says it
+is slower than plain decoding on general chat), Bonsai-2-9B `DFlash2-Q8_0` (1.47 GiB), Ornith-1.5-9B
+`DFlash` (Q4_K_M 730 MB … BF16 2.47 GB — the Ornith row in §6 uses its in-file MTP head, so Ornith may
+still be leaving speed on the table). No drafter exists for Qwen3.5-4B (no `nextn_predict_layers`, none
+shipped).
+
+---
+
+## 3. CPU kernels: what exists, and what it is worth
+
+### 3.1 PTQ1_0 — openset AVX2 kernels (`GGML_PTQ1_FAST`, default 7)
+
+Re-lays each weight tensor once into 8-row panels of 64-byte chunks (so one base-3 decode feeds 64
+contiguous elements and is shared by up to 8 tokens), quantizes activations with Q8_0's exact int8 math
+into a planar layout, and dots with `vpmaddubsw` / `vpdpbusd`. Deliberately absent: the AVX-512/VBMI
+kernels, the attention kernel, the MTP draft-layer kernel.
+
+Laptop, same build, same session, `FAST=0` → `FAST=7` (fork's own `vec_dot` → openset kernel):
+
+| model | `FAST=0` pp / tg | `FAST=7` pp / tg | delta |
+|---|---|---|---|
+| 4B | 21.41 / 14.72 | 83.3 (80.4–86.2) / 23.4 | **4.03× / 1.59×** |
+| 9B | 11.30 / 8.08 | 43.77 / 14.15 | **3.87× / 1.75×** |
+
+Costs: the repack runs on first use per process — ~1 s (4B), ~2 s (9B), 20–40 s (27B) — with ~2× peak
+RAM while it runs. On Linux the source pages are then `madvise(MADV_DONTNEED)`-ed; on Windows they are
+not.
+
+### 3.2 PQ2_0 — fork AVX2 kernels, plus the opt-in repack (`GGML_PQ2_REPACK_AVX2=1`)
+
+The fork already has, for PQ2_0: AVX2 `vec_dot` against Q8_0 **and** Q8_K activations, and a tiled AVX2
+GEMM (`tinyBLAS_PQ2K_AVX` / `tinyBLAS_PQ2_AVX` in `ggml/src/ggml-cpu/llamafile/sgemm.cpp`). It also has
+a repacked 4×8 GEMM/gemv, but that one is gated on **AVX-512 + VNNI** — no AVX2 machine reaches it
+unless the branch's opt-in port (`5220ee6de`) is switched on.
+
+Laptop, CPU build, pinned, one session:
+
+| model | stock | `PQ2_SGEMM=0` | `--repack 0` | `GGML_PQ2_REPACK_AVX2=1` |
+|---|---|---|---|---|
+| 4B pp512 | 36.27 ± 0.09 | 30.99 (−15 %) | 36.34 (0 %) | **51.37 (+42 %)** |
+| 4B tg64 | 19.52 ± 0.30 | 19.53 (0 %) | 19.81 (+1 %) | **24.05 (+23 %)** |
+| 9B pp512 | 19.45 ± 0.03 | 16.75 (−14 %) | — | **27.70 (+42 %)** |
+| 9B tg64 | 11.65 ± 0.16 | 11.80 (+1 %) | — | **14.54 (+25 %)** |
+
+Reading: the fork's tiled GEMM is engaged and worth 15 % of prefill; the weights do not go through a
+`CPU_REPACK` buffer (`--repack 0` is a no-op); the opt-in AVX2 path adds a 4×8 repack GEMM (that is the
+prefill half — the hook itself requires `src1->ne[1] ≤ 1` and so cannot touch `pp512`) and an
+activation-permute-once gemv for m = 1 (the decode half). Correctness: bit-identical kernel to
+`vec_dot_pq2_0_q8_0` on the 5900X, PPL 8.7119 (`=0`) vs 8.7196 (`=1`), 0.09 % drift = Q8_0 vs Q8_K
+activation math.
+
+Two limits, both from the workstation: the fast path is for **CPU-only builds** — in a Vulkan build it
+regresses CPU decode (4B tg64 22.8 → 5.9 with `-ngl 0`) because the hook's `ggml_barrier` calls stall the
+Vulkan backend's async graph execution; and a barrier-free rewrite did not recover it, so the switch belongs to
+CPU-only use.
+
+Runtime switches:
+
+| env var | effect |
+|---|---|
+| `GGML_PTQ1_FAST=0` | PTQ1_0 fast path off → the fork's own kernel |
+| `GGML_PTQ1_FAST=7` | default: best PTQ1_0 kernel the build supports (AVX2 here) |
+| `GGML_PTQ1_AVX2=0` | force the AVX2 PTQ1_0 kernels off even when `FAST` is on |
+| `GGML_PTQ1_AVX2_SMALLM=n` | tokens/call up to which the in-register kernel runs (default 8) |
+| `PQ2_SGEMM=0` | fork's tiled PQ2_0 GEMM **off** — this is the *slow* A/B arm, not a tuning knob (costs ≈15 % of prefill). Leave it unset: unset = on, and only a value whose first character is `0` disables it |
+| `GGML_PQ2_REPACK_AVX2=1` | opt-in AVX2 PQ2_0 repack GEMM + m=1 gemv; **CPU-only builds** |
+
+**Fastest PQ2_0 command on this CPU** (numbers from §4.1): `GGML_PQ2_REPACK_AVX2=1` with `PQ2_SGEMM` left
+unset → 51.37 pp / 24.05 tg (4B), 27.70 / 14.54 (9B). `PQ2_SGEMM=0` is the opposite arm — it exists to
+measure how much the fork's own tiled GEMM is worth.
 
 ```powershell
-hf download prism-ml/Ternary-Bonsai-2-4B-gguf --include "Ternary-Bonsai-2-4B-PTQ1_0.gguf" --local-dir "D:\Models\prism-ml--Ternary-Bonsai-2-4B-gguf"
+$env:GGML_PQ2_REPACK_AVX2 = '1'   # opt-in AVX2 repack GEMM (prefill) + m=1 gemv (decode)
+# PQ2_SGEMM: leave unset (or any value not starting with '0'); it is an A/B switch, not a speed knob
+# $b = build-ptq1\bin\Release\llama-bench.exe
+& $b -m <PQ2_0-MTP.gguf> -p 512 -n 64 -r 3 -t 6 -ngl 0 -fa on -C 0x555 --cpu-strict 1
 ```
 
-The `prism-ml` repos ship a `SHA256SUMS` file — verify it after download; the others do not.
+### 3.3 Which machines can run the AVX2 paths
 
-Drafters that exist but were **not** used in this report (listed so the gap is explicit):
+PTQ1_0 needs **AVX2 + FMA + F16C**; AVX-VNNI is an optional faster dot, AVX-512 is not used at all. The
+PQ2_0 fork kernels are AVX2; its 4×8 repack is AVX-512-VNNI unless the opt-in AVX2 port is enabled.
 
-| drafter | HF repo | note |
+| machine | CPU | μarch | AVX2 | FMA/F16C | AVX-VNNI | AVX-512 | AVX2 paths |
+|---|---|---|---|---|---|---|---|
+| dev laptop | i7-12700H | Alder Lake-P | ✓ | ✓ | ✓ | fused off | ✓ |
+| workstation | Ryzen 9 5900X | Zen 3 | ✓ | ✓ | ✗ | ✗ | ✓ |
+| second laptop | Ryzen 5 6600H | Zen 3+ (Rembrandt) | ✓ | ✓ | ✗ | ✗ | ✓ |
+| edge laptop | Ryzen 3 3200U | Zen+ (Picasso) | ✓ | ✓ | ✗ | ✗ | ✓ (2C/4T at 15 W: expect ~4–6× less prefill) |
+| training box | Xeon E5-2690 v4 | Broadwell-EP | ✓ | ✓ | ✗ | ✓ | ✓ (AVX-512 buys nothing for PTQ1_0) |
+
+### 3.4 Build
+
+Prerequisites: git, CMake ≥ 3.28, VS 2022 with the C++ workload, and for the Vulkan arm a Vulkan SDK
+providing `glslc` (the ~1 500 shader variants are the bulk of a ~20 min Vulkan build). `util/ggufinfo.py`
+is stdlib-only Python.
+
+```powershell
+git clone https://github.com/kapojko/llama.cpp D:\Github\llama-prism
+cd D:\Github\llama-prism
+git checkout ptq1-cpu            # 1afe22b9f
+
+# CPU arm (§4.1, §4.2) — the only build allowed to produce CPU numbers
+cmake -S D:\Github\llama-prism -B D:\Github\llama-prism\build-ptq1 `
+      -DGGML_VULKAN=OFF -DLLAMA_CURL=OFF -DLLAMA_BUILD_TESTS=OFF `
+      "-DCMAKE_C_FLAGS=/arch:AVX2 /D__FMA__ /D__F16C__ /DPTQ1A_FORCE_MADD" `
+      "-DCMAKE_CXX_FLAGS=/arch:AVX2"
+cmake --build D:\Github\llama-prism\build-ptq1 --config Release -j 14
+
+# GPU arm (§5) — same source, Vulkan on
+cmake -S D:\Github\llama-prism -B D:\Github\llama-prism\build-ptq1-vk `
+      -DGGML_VULKAN=ON -DLLAMA_CURL=OFF -DLLAMA_BUILD_TESTS=OFF `
+      "-DCMAKE_C_FLAGS=/arch:AVX2 /D__FMA__ /D__F16C__ /DPTQ1A_FORCE_MADD" `
+      "-DCMAKE_CXX_FLAGS=/arch:AVX2"
+cmake --build D:\Github\llama-prism\build-ptq1-vk --config Release -j 14
+```
+
+`/D__FMA__ /D__F16C__` are mandatory: the PTQ1 kernel is guarded by
+`#if defined(__AVX2__) && defined(__FMA__) && defined(__F16C__)` and MSVC never defines the latter two, so
+without them the fast path compiles out silently. `PTQ1A_FORCE_MADD` pins the `vpmaddubsw` dot, because
+ggml's MSVC branch never defines `__AVXVNNI__` (the compiler *can* emit `vpdpbusd` from
+`_mm256_dpbusd_avx_epi32` under `/D__AVXVNNI__`, but the binary would then fault on 4 of 5 fleet
+machines — that variant needs runtime dispatch and is unmeasured).
+
+`GGML_NATIVE=ON` (the default) overrides the arch flags for ggml-cpu objects. Both builds are
+shared-library: copy the whole `bin/Release` directory, never just the `.exe`. Build gotcha: piping
+MSBuild output into `Select-Object -First N` kills it mid-run and leaves stale `.obj` locks — redirect to a
+file instead.
+
+Sanity checks:
+
+```powershell
+& build-ptq1-vk\bin\Release\llama-bench.exe --version       # commit + MSVC version
+& build-ptq1-vk\bin\Release\llama-bench.exe --list-devices  # Vulkan0/iGPU, Vulkan1/Arc
+& build-ptq1\bin\Release\llama-bench.exe -m <4B-PTQ1_0.gguf> -p 64 -n 16 -r 1 -t 6 -ngl 0 -fa on
+#   ≈ 88 pp / 24 tg on the laptop; with $env:GGML_PTQ1_FAST=0 ≈ 21 / 15
+```
+
+---
+
+## 4. CPU throughput (`llama-bench -p 512 -n 64 -fa on`)
+
+### 4.1 Dev laptop, `-t 6 -C 0x555 --cpu-strict 1`, Vulkan-OFF build
+
+| model | quant | pp512 | tg64 | source |
+|---|---|---|---|---|
+| Bonsai-2-4B | PTQ1_0, `FAST=7` | **83.3** (80.4–86.2) | 23.4 | 2026-12-01, 2 pinned arms |
+| Bonsai-2-4B | PTQ1_0, `FAST=0` | 21.41 | 14.72 | 2026-12-01 |
+| Qwen3.5-4B | Q4_K_M | 90.15 ± 2.95 | 15.24 ± 0.12 | 2026-12-01 |
+| Bonsai-2-4B PQ2_0-MTP | stock | 36.27 ± 0.09 | 19.52 ± 0.30 | 2026-12-01 |
+| Bonsai-2-4B PQ2_0-MTP | `+PQ2_REPACK_AVX2` | **51.37 ± 0.05** | **24.05 ± 0.27** | 2026-12-01 |
+| Bonsai-2-9B | PTQ1_0, `FAST=7` | **43.77 ± 0.06** | 14.15 ± 0.03 | 2026-12-01 |
+| Bonsai-2-9B | PTQ1_0, `FAST=0` | 11.30 ± 0.18 | 8.08 ± 0.40 | 2026-12-01 |
+| Bonsai-2-9B PQ2_0-MTP | stock | 19.45 ± 0.03 | 11.65 ± 0.16 | 2026-12-01 |
+| Bonsai-2-9B PQ2_0-MTP | `+PQ2_REPACK_AVX2` | **27.70 ± 0.01** | **14.54 ± 0.10** | 2026-12-01 |
+| Ornith-1.5-9B | Q4_K_M | 40.67 ± 0.94 | 6.95 ± 0.46 | 2026-11-30, unpinned `-r 2` |
+| Nemotron-E4B | Q4_K_M ¹ | 69.69 ± 0.31 | 13.00 ± 0.12 | 2026-11-30, unpinned `-r 2` |
+| Bonsai-2.5-27B | PTQ1_0-mtp | 13.04 ± 0.18 | 4.75 ± 0.06 | 2026-11-30, unpinned `-r 2` |
+
+¹ Nemotron's size/speed is dominated by a 3.49 B `Q8_0` per-layer-embedding table that is *not* read per
+token; treat it as "7.5 B of file, ~4 B of active work".
+
+The 27B row was not re-run: 20–40 s of repack per process start, and it is outside the question this
+report answers.
+
+### 4.2 Workstation (Ryzen 9 5900X), `-t 12`, Vulkan-OFF build — indicative only
+
+Two sessions on that machine, and they do not agree with each other. Recorded as they were taken:
+
+| model | arm | pp512 | decode | session |
+|---|---|---|---|---|
+| Bonsai-2-4B | PTQ1_0 `FAST=7` | 285 | 25.2 | A |
+| Bonsai-2-4B PQ2_0-MTP | stock | 279 | 22.6 | A |
+| Bonsai-2-9B | PTQ1_0 `FAST=7` | 196 | 16.5 | A |
+| Bonsai-2-9B PQ2_0-MTP | stock | 188 | 14.8 | A |
+| Bonsai-2-9B PQ2_0-MTP | stock → `+PQ2_REPACK_AVX2` | 42.6 → **58.1** (+36 %) | — | B |
+| Bonsai-2-4B PQ2_0-MTP | stock → `+PQ2_REPACK_AVX2` | — | 29.62 → 30.23 (+2 %) ⁴ | B |
+| Bonsai-2-9B PQ2_0-MTP | stock → `+PQ2_REPACK_AVX2` | — | 18.03 → 18.22 (+1 %) ⁴ | B |
+
+⁴ session A decode is `tg64`; session B's hook A/B was taken at `tg128`. Read those two rows as ratios
+only — no cross-session comparison of their absolute values.
+
+The two sessions disagree by **4.4×** on the same stock 9B PQ2_0 prefill (188 vs 42.6). Cross-check
+against the laptop, which reproduces its own PQ2_0 numbers to 2 % across sessions:
+
+| quantity | laptop (6 P-cores) | ×2 for 12 cores | 5900X session B | 5900X session A |
+|---|---|---|---|---|
+| 9B PQ2_0 stock pp512 | 19.45 | 38.9 | **42.6** | 188 (9.7× laptop) |
+| 9B PQ2_0 `+repack` pp512 | 27.70 | 55.4 | **58.1** | — |
+| 4B PQ2_0 `+repack` tg64 | 24.05 | 48.1 | (30.23 at tg128) | — |
+
+Session B lands within 10 % of the laptop scaled by core count; session A does not, on any reading of
+the hardware. **Only session B's ratios are used in this report** (the +36 % prefill of the opt-in path,
+and the CPU MTP numbers below). Session A's absolutes are retained for the record and are not used to
+conclude anything.
+
+CPU MTP, same machine, session B, `llama-cli` 128 tokens, `--spec-type draft-mtp --spec-draft-n-max 2`:
+9B 14.4 → **22.6 t/s** (+57 %), 4B 22.7 → **27.9 t/s** (+23 %). This is the only CPU speculative-decoding
+measurement in existence for these models; it has not been reproduced on the laptop.
+
+### 4.3 What the CPU numbers say
+
+- **The PTQ1_0 kernels are the biggest single CPU win available, and they are real:** 4.0×/1.6× (4B),
+  3.9×/1.8× (9B) over the fork's own kernel, measured in one session on one build.
+- **PQ2_0 is not "stuck on a slow path".** Stock PQ2_0 reaches 314 GFLOP/s (4B) and 358 (9B) prefill,
+  and the fork's tiled GEMM accounts for 15 % of that. It is slower than PTQ1_0 because PTQ1_0's
+  openset kernel is 4× better than PTQ1_0's own stock path — a comparison of two different kernels, not
+  of two formats.
+- **The opt-in AVX2 PQ2_0 path closes most of the gap at 4B:** 51.37 pp / 24.05 tg vs PTQ1_0's
+  83.3 / 23.4 — still 1.6× behind on prefill, but *ahead* on decode at 1.2× the bytes, with an MTP head.
+- Formats at equal size therefore no longer decide the CPU question; whether CPU MTP delivers its
+  +23…+57 % does (§4.2 is the only evidence that it does, and it is single-session).
+
+---
+
+## 5. GPU throughput (Arc A550M, `build-ptq1-vk`, `-ngl 99 -dev Vulkan1 -t 6`)
+
+| model | quant | prefill | decode | prefill GFLOP/s | decode GiB/s |
+|---|---|---|---|---|---|
+| Bonsai-2-4B | PTQ1_0 | 217.01 ± 0.40 | 60.15 ± 0.42 | 1 826 | 52.6 |
+| Qwen3.5-4B | Q4_K_M | **590.35 ± 1.95** | 33.81 ± 0.09 | **4 966** | 85.9 |
+| Bonsai-2-4B PQ2_0-MTP | PQ2_0 | 263.12 ± 0.12 | 40.91 ± 0.11 | 2 276 | 48.7 |
+| Bonsai-2-9B | PTQ1_0 | 113.79 ± 0.19 | 43.93 ± 0.27 | 2 037 | 81.3 |
+| Bonsai-2-9B PQ2_0-MTP | PQ2_0 | 140.57 ± 0.17 | 26.48 ± 0.00 | 2 586 | 65.9 |
+| Ornith-1.5-9B | Q4_K_M | **375.33 ± 0.19** | 20.41 ± 0.02 | **6 904** | 109.6 |
+| Nemotron-E4B | Q4_K_M ¹ | 627.34 ± 2.51 | 29.73 ± 0.02 | 9 432 | 170.6 |
+| Bonsai-2.5-27B | PTQ1_0-mtp | 32.34 ± 0.07 | 13.87 ± 0.04 | 1 767 | 80.3 |
+
+¹ not comparable, see §4.1.
+
+### 5.1 GPU/CPU scaling (laptop CPU numbers from §4.1)
+
+| model | prefill ratio Arc/CPU | decode ratio Arc/CPU |
 |---|---|---|
-| Bonsai-2-4B DFlash2 | https://huggingface.co/prism-ml/Ternary-Bonsai-2-4B-gguf | `Ternary-Bonsai-2-4B-DFlash2-BF16.gguf` (1.47 GiB), not downloaded; the 4B row uses MTP instead. Hub card: DFlash2 helps copy-heavy work and is slower than plain decoding on general chat |
-| Bonsai-2-9B DFlash2 | https://huggingface.co/prism-ml/Ternary-Bonsai-2-9B-gguf | `Ternary-Bonsai-2-9B-DFlash2-Q8_0.gguf` (1.47 GiB), not downloaded |
-| Ornith-1.5-9B DFlash | https://huggingface.co/aminya/Ornith-1.5-9B-DFlash-GGUF | `Ornith-1.5-9B-DFlash-Q4_K_M.gguf` (730 MB) … `-BF16.gguf` (2.47 GB); **not measured** — the Ornith row in §5 uses its in-file MTP head, so Ornith may still be leaving speed on the table |
+| 4B PTQ1_0 | 2.6× | 2.6× |
+| Qwen3.5-4B Q4_K_M | 6.5× | 2.2× |
+| 4B PQ2_0, stock CPU | 7.3× | 2.1× |
+| 4B PQ2_0, `+repack` CPU | 5.1× | 1.7× |
+| 9B PTQ1_0 | 2.6× | 3.1× |
+| 9B PQ2_0, stock CPU | 7.2× | 2.3× |
+| 9B PQ2_0, `+repack` CPU | 5.1× | 1.8× |
+| Ornith-1.5-9B Q4_K_M | 9.2× | 2.9× |
+| Nemotron-E4B Q4_K_M | 9.0× | 2.3× |
+| Bonsai-2.5-27B PTQ1_0-mtp | 2.5× | 2.9× |
 
-No drafter exists for Qwen3.5-4B: the GGUF carries no `nextn_predict_layers` and
-`unsloth/Qwen3.5-4B-GGUF` ships no drafter, so Qwen3.5-4B runs without speculative decoding in §4/§7.
+Read this correctly: the ratio moves when *either* side moves. PTQ1_0's 2.5–2.6× is not a statement
+about the GPU alone — the CPU side is exceptionally fast because of the openset kernel. PQ2_0 shows
+7.2–7.3× against *stock* CPU code and 5.1× against the opt-in path. The largest ratios (8.5–9.2×) belong
+to the Q4_K models, where both sides are mature.
 
-Facts that shape the results:
+---
 
-- **PTQ1_0 and MTP are mutually exclusive for Bonsai 4B/9B.** The Hub MTP sidecar is a complete
-  *PQ2_0* model with the head built in (`USAGE.md`: "its weights are identical to `…-PQ2_0.gguf`, plus
-  the head"). There is no PTQ1_0+MTP file for 4B/9B and no head-graft tool in the fork
-  (`llama-mtp-export` is a trajectory exporter). So "PTQ1_0 or MTP" is a real choice at 4B/9B;
-  27B ships both.
-- **PQ2_0 has no CPU fast path.** The openset kernels apply only to `GGML_TYPE_PTQ1_0`; PQ2_0 falls
-  back to the stock decoder. Measured below: 3.2× slower prefill and 1.5× slower decode than PTQ1_0
-  at the same parameter count on CPU.
-- Nemotron's `Q8_0` 3.49 B tensor is a lookup table, not per-token weights — its effective bandwidth
-  and GFLOP/s figures in §6 are therefore not comparable to the other rows and are marked as such.
+## 6. Speculative decoding (Arc, `llama-cli`, 128 tokens, `--temp 0`, 2 repeats each)
 
-## 4. Speed bench (llama-bench, `-p 512 -n 64 -r 2 -fa on`)
-
-Prefill = `pp512` t/s, decode = `tg64` t/s. CPU arm `-ngl 0 -t 6`; Arc arm `-ngl 99 -dev Vulkan1 -t 6`.
-
-| model | prefill CPU | decode CPU | prefill Arc | decode Arc | Arc/CPU prefill | Arc/CPU decode |
-|---|---|---|---|---|---|---|
-| Bonsai-2-4B PTQ1_0 | 115.53 ±0.28 | 29.03 ±0.19 | **217.01 ±0.40** | **60.15 ±0.42** | **1.9×** | 2.1× |
-| Qwen3.5-4B Q4_K_M | 102.22 ±0.97 | 13.49 ±0.08 | **590.35 ±1.95** | 33.81 ±0.09 | **5.8×** | 2.5× |
-| Bonsai-2-4B PQ2_0-MTP-Q8_0 | 35.85 ±0.44 | 19.69 ±0.03 | 263.12 ±0.12 | 40.91 ±0.11 | 7.3× | 2.1× |
-| Bonsai-2-9B PTQ1_0 | 44.70 ±0.18 | 14.39 ±0.21 | **113.79 ±0.19** | **43.93 ±0.27** | **2.5×** | 3.1× |
-| Bonsai-2-9B PQ2_0-MTP-Q8_0 | 19.08 ±0.02 | 11.82 ±0.03 | 140.57 ±0.17 | 26.48 ±0.00 | 7.4× | 2.2× |
-| Ornith-1.5-9B Q4_K_M | 40.67 ±0.94 | 6.95 ±0.46 | **375.33 ±0.19** | 20.41 ±0.02 | **9.2×** | 2.9× |
-| Nemotron-3.5-E4B Q4_K_M ¹ | 69.69 ±0.31 | 13.00 ±0.12 | 627.34 ±2.51 | 29.73 ±0.02 | 9.0× | 2.3× |
-| Bonsai-2.5-27B PTQ1_0-mtp | 13.04 ±0.18 | 4.75 ±0.06 | **32.34 ±0.07** | **13.87 ±0.04** | **2.5×** | 2.9× |
-
-¹ Nemotron's size/speed is dominated by a 3.49 B `Q8_0` per-layer-embedding table that is *not* read
-per token; treat its absolute numbers as "7.5 B of file, ~4 B of active work". Its prefill is the
-highest of the set for that reason.
-
-**Bold** rows/columns are the answer to the question: for PTQ1_0 the GPU buys only **1.9–2.5× prefill**,
-while every non-PTQ1 quantisation in the same harness buys **5.8–9.2×**. Decode scales the same
-(2.1–3.1×) for all types.
-
-## 5. Speculative decoding (llama-cli, 128 tokens, `--temp 0`, Arc, 2 repeats each)
-
-Fixed ~30-token prompt, thinking on, `-ngl 99 -dev Vulkan1 -fa on`. Method validated against
-§4: no-spec gen t/s reproduces `tg64` within 3 % (40.2 vs 40.9, 26.3 vs 26.5, 13.8 vs 13.87,
-20.3 vs 20.4).
+Fixed ~30-token prompt, thinking on, `-ngl 99 -dev Vulkan1 -fa on`. Method validated against §5: no-spec
+gen t/s reproduces `tg64` within 3 % (40.2 vs 40.9, 26.3 vs 26.5, 13.8 vs 13.87, 20.3 vs 20.4).
 
 | model | spec | gen t/s, 2 runs | gain |
 |---|---|---|---|
@@ -296,16 +396,15 @@ Fixed ~30-token prompt, thinking on, `-ngl 99 -dev Vulkan1 -fa on`. Method valid
 | 27B PTQ1_0-mtp | 20.6 | **20.7** | 14.4 | 15.1 | 8.9 |
 | Ornith-1.5-9B Q4_K_M | 30.8 | **33.0** | 18.2 | 7.3 | 16.5 |
 
-**Use MTP wherever it exists, with `--spec-draft-n-max 2`.** The fork's default (3) leaves 30–45 % of
-the gain on the table, and ≥4 actively hurts. The Hub card suggests `--spec-draft-n-max 2` for Bonsai
-as well, so this is a default-value fix, not a discovery.
+**Use `--spec-draft-n-max 2` wherever MTP exists.** The fork's default (3) leaves 30–45 % of the gain on
+the table, and ≥4 actively hurts. The Hub card suggests 2 for Bonsai as well, so this is a default-value
+fix, not a discovery.
 
-**Caveat for DFlash**: the Nemotron row above was measured with the **default `n_max = 3`** (confirmed
-in the server log: `draft-dflash … - n_max=3, n_min=0, p_min=0.00`); the `n-max` sweep was only run
-for `draft-mtp`. So "+83 % with n_max=3" is what DFlash does out of the box, and a sweep may find
-more — it has not been tested.
+Caveat for DFlash: the Nemotron row was measured with the default `n_max = 3` (confirmed in the server
+log: `draft-dflash … - n_max=3, n_min=0, p_min=0.00`); the sweep was only run for `draft-mtp`, so DFlash
+may have more headroom.
 
-Server logs also give the acceptance rates that explain the gains (from the real-prompt runs, §7):
+Server logs also give the acceptance rates behind the gains (from the real-prompt runs, §7):
 
 | model | spec | draft acceptance | mean accepted len |
 |---|---|---|---|
@@ -315,108 +414,23 @@ Server logs also give the acceptance rates that explain the gains (from the real
 | Ornith-1.5-9B Q4_K_M | `draft-mtp`, n_max 2 | 0.647 / 0.619 | 2.29 / 2.24 |
 | Nemotron E4B | `draft-dflash`, n_max 3 | 0.550 / 0.589 / 0.639 | 2.65 → 2.92 |
 
-Acceptance rises through a conversation (first prompt lowest, later prompts highest) — the head is
-weakest on a cold prompt. Also logged but not used: `MTP chained drafts off: off by default
-(LLAMA_MTP_CHAIN=1 turns it on)` — a second-stage draft chain that is off, so every number above is
-with chaining disabled.
+Acceptance rises through a conversation (first prompt lowest, later prompts highest). Logged but unused:
+`MTP chained drafts off: off by default (LLAMA_MTP_CHAIN=1 turns it on)` — every number above has
+chaining disabled. The DFlash run prints `E llama_init_from_model: … dflash requires ctx_other to be set`
+(an artefact of the memory-fitting probe; init succeeds and the gain is real, repeated twice).
 
-Note: the DFlash run prints `E llama_init_from_model: … dflash requires ctx_other to be set (this
-warning is normal during memory fitting)`. It comes from the memory-fitting probe; final init succeeds
-and the +83 % is real (repeated twice).
+---
 
-## 6. Why a 4B at 1.75 bpw feels slow — analysis
-
-Short answer, in three parts: (1) at decode it is *not* slow — it is the fastest thing on this box per
-model-size; (2) prefill on the GPU is genuinely hobbled — PTQ1_0 has no batched GEMM anywhere, and that
-is a kernel gap, not a consequence of 1.75 bpw; (3) prefill is nevertheless only 5–15 % of the wait for
-psw's 105-token prompt, so "feels slow" is mostly thinking tokens at 20–60 t/s (§6.2).
-
-### 6.1 It is not slow at decode; it is slow at *prefill*, and only on the GPU
-
-Derived from §3 + §4 (bytes = file size; FLOP/s = 2 × params × pp512):
-
-| model | eff. decode bandwidth CPU | prefill GFLOP/s CPU | eff. decode bandwidth Arc | prefill GFLOP/s Arc |
-|---|---|---|---|---|
-| 4B PTQ1_0 | 25.3 GiB/s | 972 | 52.6 GiB/s | 1 827 |
-| Qwen3.5-4B Q4_K_M | **34.3 GiB/s** | 860 | **85.9 GiB/s** | **4 971** |
-| 9B PTQ1_0 | 26.6 GiB/s | 800 | 81.2 GiB/s | 2 037 |
-| Ornith-9B Q4_K_M | **37.3 GiB/s** | 749 | **109.6 GiB/s** | **6 906** |
-| 27B PTQ1_0-mtp | 27.5 GiB/s | 710 | 80.3 GiB/s | 1 764 |
-| Nemotron E4B Q4_K_M ¹ | (74.6) | (1 048) | (170.5) | (9 432) |
-
-¹ not comparable, see §3.
-
-1. **Decode on CPU**: the memory bus is the wall, and PTQ1_0 is the fastest thing per model-size —
-   29.0 t/s vs 13.5 t/s for the *same* 4.21 B model in Q4_K_M. But PTQ1 reaches only 25.3 GiB/s where
-   the mature Q4_K path reaches 34.3–37.3 GiB/s: **the PTQ1_0 decode kernel runs at ~70 % of the
-   bandwidth efficiency the same CPU achieves with Q4_K**. That 30 % is real but is not what makes it
-   feel slow.
-2. **Decode on Arc**: 60.15 t/s = 52.6 GiB/s. The 27B gets 80.3 GiB/s from the same shader, so the 4B
-   is losing to per-token fixed cost (dispatch), not to bandwidth — A550M has ~224 GB/s theoretical.
-   Nothing to fix by quantisation here.
-3. **Prefill on CPU**: 972 GFLOP/s for PTQ1 vs 860 GFLOP/s for Q4_K_M at identical parameter count —
-   i.e. **the PTQ1 prefill kernel is fine on CPU**; the ceiling is the CPU itself. 6 P-cores, AVX2
-   only, and MSVC with `PTQ1A_FORCE_MADD` (no `vpdpbusd`) land at ≈0.9 TFLOP/s int8, and a mature
-   Q4_K GEMM on the same 6 cores lands at ≈0.86 TFLOP/s. There is no PTQ1-specific prefill problem on
-   CPU; there is a *laptop-CPU* problem.
-4. **Prefill on Arc is where PTQ1_0 is genuinely broken**: 217 t/s vs **590 t/s** for the same 4.21 B
-   shape in Q4_K_M, and 114 vs 375 for the 9B shape. Expressed as GPU/CPU scaling: PTQ1_0 gains only
-   **1.9–2.5×** from the GPU, while every other type gains **5.8–9.2×**. The kernel is not
-   under-tuned, it is *absent*: `ggml/src/ggml-vulkan/vulkan-shaders/` contains
-   `dequant_ptq1_0.comp`, `mul_mat_vec_ptq1_0.comp`, `mul_mat_vecq_ptq1_0.comp` — **mat-vec only, no
-   `mul_mm`/batched GEMM pipeline** (Q4_K/Q2_0 have one). `ggml_vk_should_use_mmvq()` routes PTQ1_0 to
-   the mat-vec shader for *all* batch sizes when `int dot` is present (which it is on this Xe1 part),
-   so prefill is a batched mat-vec: 217/60.2 = 3.6× pp/tg, against 590/33.8 = 17.5× for Q4_K_M.
-   The same shape of defect exists on CPU — `ptq1-fast.inc` decodes weights once per `PTQ1F_COLS = 8`
-   tokens, so `pp512` walks the weights 64 times — but there the CPU is the binding constraint anyway,
-   so it does not show.
-5. **The 4B is hit hardest** because it has the least arithmetic per byte. At 27B the GPU still reaches
-   80 GiB/s decode and the prefill deficit is diluted by size; at 4B, per-token overhead dominates and
-   the missing GEMM is 2.7× in plain view.
-
-### 6.2 The prefill fix is real but is not today's latency — thinking is
-
-A batched PTQ1_0 GEMM (Vulkan `mul_mm`-style pipeline; CPU with a K-tiled multi-token path that decodes
-weights once for the whole 512-token batch) would move Arc prefill from ~217 toward the Q4_K_M
-neighbourhood of ~590 t/s for the 4B shape.
-
-**But it would not fix today's latency**, and the numbers say so plainly: `util/bench` reports
-`prompt_n ≈ 105` for every run (the psw system prompt in `internal/prompt/system.go` is ~350 chars),
-so prefill is 105/217 ≈ 0.5 s on the 4B/Arc and 0.9 s on the 9B/Arc out of a 5–20 s wait — 5–15 %.
-Decomposing the 4B/Arc `ps-big-files` run (first token 3.54 s, `</cmd>` 4.90 s, 280 tokens at
-59.5 t/s ≈ 4.7 s of decoding): **~0.5 s prefill, ~3 s thinking, ~1.5 s command+explanation.** Thinking
-tokens are 50–70 % of the wait. A 2.7× prefill gain is therefore worth ~0.3 s today; MTP (+80 %) is
-worth ~2 s.
-
-The GEMM becomes the dominant term only when prompts get long — i.e. in the PLAN Phase 2 harness,
-where an environment block, `list_commands` results and 1–2 repair round-trips push each request to
-500–1500 prefill tokens. At 217 t/s that is 2.3–6.9 s; at 590 t/s it is 0.8–2.5 s. So: engine work
-worth doing before Phase 2.5 scoring, not before Phase 0.1.
-
-Either way it would also make PTQ1_0 strictly better than PQ2_0 on the Arc instead of the near-tie
-measured in §6.3.
-
-### 6.3 Quantisation choice, per backend
-
-| backend | 4B | 9B |
-|---|---|---|
-| CPU | **PTQ1_0** (115.5/29.0) — PQ2_0 is 3.2× worse at prefill (35.9/19.7), and 1.5× worse at decode (19.7 vs 29.0) | **PTQ1_0** (44.7/14.4) |
-| Arc, no spec | PTQ1_0 (217/60.2) | PTQ1_0 (113.8/43.9) |
-| Arc, with MTP | **PQ2_0-MTP** (263/72.7) beats PTQ1_0 by +21 % prefill / +21 % decode, but costs CPU usage entirely | **PQ2_0-MTP** (140.6/44.8–48.3) ≈ tie on decode, +24 % prefill |
-
-So PTQ1_0 remains the right *single* shipped format for a CPU+Vulkan bundle, and PQ2_0+MTP is only
-worth it if the machine has a GPU whose PTQ1 prefill deficit you are willing to trade for MTP.
-
-## 7. Real-prompt results (thinking **on**, 3 prompts, Arc, `-c 4096`, seed 42, temp 1.0/top_p 0.95/top_k 20/presence 1.0)
+## 7. Real prompts (thinking **on**, 3 prompts, Arc, `-c 4096`, seed 42, temp 1.0/top_p 0.95/top_k 20/presence 1.0)
 
 `util/bench` with psw's real system prompt and `ParseResponse`; `first` = first streamed token,
-`</cmd>` = time until the command is runnable (what the user actually waits). Servers ran with
+`</cmd>` = time until the command is runnable (what the user waits). Servers ran with
 `--spec-type draft-mtp --spec-draft-n-max 2` or `--spec-type draft-dflash` where applicable.
 
-Two measurement notes: (a) prompt prefill is only **~105 tokens** (`prompt_n` in the JSONL), so these
-numbers are decode-dominated; (b) `first_token_sec` counts the first **content** delta, and these
-templates emit reasoning on a separate channel — so `first` is effectively "after thinking finished"
-and naturally lands just before `</cmd>`. It is not the prefill time.
+Two notes: (a) prompt prefill is only **~105 tokens** (`prompt_n` in the JSONL), so these numbers are
+decode-dominated; (b) `first_token_sec` counts the first **content** delta, and these templates emit
+reasoning on a separate channel — so `first` is effectively "after thinking finished" and lands just
+before `</cmd>`. It is not the prefill time.
 
 | model (server config) | first | `</cmd>` | total | tokens | gen t/s | correct |
 |---|---|---|---|---|---|---|
@@ -431,22 +445,20 @@ and naturally lands just before `</cmd>`. It is not the prefill time.
 
 ² mean is skewed by prompt 1, which ran to the harness's 2048-token `max_tokens` cap (129.5 s) without
 emitting `</command>`. The other two prompts: first 30.8 / 12.6 s, `</cmd>` 32.8 / 13.7 s.
-³ Scored on the two prompts that completed. The third was cut off by the harness cap, not by the model
-— see the caveat at the top of §8.
+³ Scored on the two prompts that completed; the third was cut off by the harness cap, not by the model.
 
-Real-prompt decode confirms §5 on actual psw content: 27B 17.8–21.8 t/s (bench: 13.87 without spec),
-Ornith 29.8–30.7 (20.41), Nemotron 44.3–52.4 (29.73), 9B-PQ2_0 40.5–45.6 (26.48), 4B-PQ2_0 49.8–63.9
-(40.91). PTQ1_0 models without a head (4B 59.3–59.5, 9B 42.3–42.9) match their no-spec bench numbers,
-as expected.
+Real-prompt decode confirms §5 and §6 on actual psw content: 27B 17.8–21.8 t/s (bench 13.87 without
+spec), Ornith 29.8–30.7 (20.41), Nemotron 44.3–52.4 (29.73), 9B-PQ2_0 40.5–45.6 (26.48), 4B-PQ2_0
+49.8–63.9 (40.91). PTQ1_0 models without a head (4B 59.3–59.5, 9B 42.3–42.9) match their no-spec bench
+numbers, as expected.
 
 ### 7.1 VRAM accounting — did anything spill to CPU?
 
-**Not proven from logs, but the arithmetic and the scaling ratios say no meaningful spill.** Stated
+**Not proven from logs, but the arithmetic and the scaling ratios say no meaningful spill** — stated
 plainly because it is a legitimate challenge to `-ngl 99` on an 8 GB card.
 
-What was actually used: `-ngl 99 -dev Vulkan1`, **default f16 KV** (`-ctk`/`-ctv` unset), `-c 4096`,
-`kv_unified=true`, `n_slots=4`; **draft KV also default f16** (`-ctkd`/`-ctvd` unset). Vulkan heap at
-detection: 8098 MiB total, 7328 MiB free.
+Used: `-ngl 99 -dev Vulkan1`, default f16 KV (`-ctk`/`-ctv` unset), `-c 4096`, `kv_unified=true`,
+`n_slots=4`; draft KV also default f16. Vulkan heap at detection: 8098 MiB total, 7328 MiB free.
 
 | model | weights | + drafter | KV, f16 @ 4096 tok | headroom vs 7328 MiB |
 |---|---|---|---|---|
@@ -458,42 +470,35 @@ detection: 8098 MiB total, 7328 MiB free.
 | Nemotron-3.5-E4B | 5.74 GiB | 0.74 GiB | ~32 MiB | **≈ 0.6 GiB** |
 | Bonsai-2.5-27B PTQ1_0-mtp | 5.79 GiB | in-file | ~40 MiB | **≈ 1.3 GiB** |
 
-KV math for qwen35: 2 × 4 kv-heads × 256 head-dim × 2 B = 4 KiB/token ⇒ 4096 unified tokens ≈ 16 MiB.
-KV is *not* the pressure anywhere; the pressure at 27B and Nemotron is weights plus compute/graph
-buffers at `-ub 512`, and possibly the fixed recurrent state of the hybrid-attention layers (which the
-loader reports and which I did not capture — see below).
+KV math for qwen35: 2 × 4 kv-heads × 256 head-dim × 2 B = 4 KiB/token ⇒ 4096 unified tokens ≈ 16 MiB. KV
+is *not* the pressure anywhere; at 27B and Nemotron it is weights plus compute/graph buffers at
+`-ub 512`, and possibly the fixed recurrent state of the hybrid-attention layers (reported by the loader,
+not captured).
 
 Three reasons to believe nothing spilled:
 
 1. **Device-local heaps on Intel Vulkan do not oversubscribe.** An allocation past the 8098 MiB heap
    fails loudly (`ggml_vulkan: failed to allocate …`); no such error appears in any of the eight runs.
-2. **The GPU/CPU speed ratios are uniform** — 1.9–2.5× prefill, 2.1–3.1× decode, for models spanning
-   895 MiB to 5.79 GiB. A partial offload of even 10 layers would collapse the 27B and Nemotron ratios
-   well below their smaller siblings; they are 2.48×/2.25×, i.e. right in family.
-3. `common_fit_params` aborted for the tight models
-   (`W common_fit_params: failed to fit params to free device memory: n_gpu_layers already set by user
-   to 99, abort`), so there was no quiet auto-fit: either the split was 99 layers as asked, or the load
-   would have hard-failed.
+2. **The GPU/CPU speed ratios are uniform** — 2.5–2.6× prefill and 2.6–3.1× decode for the PTQ1_0 rows,
+   spanning 895 MiB to 5.79 GiB. A partial offload of even 10 layers would collapse the 27B ratio well
+   below its smaller siblings; it is 2.5×/2.9×, i.e. in family.
+3. `common_fit_params` aborted for the tight models (`W common_fit_params: failed to fit params to free
+   device memory: n_gpu_layers already set by user to 99, abort`), so there was no quiet auto-fit:
+   either the split was 99 layers as asked, or the load would have hard-failed.
 
-What I failed to capture, and would change in a re-run: llama.cpp's own loader report
-(`load_tensors: offloaded N/M layers to GPU`, `Vulkan1 model buffer size = … MiB`, compute/graph buffer
-sizes). Stdout was redirected to a `.log` that stayed 0 bytes (buffered, lost when the server was
-killed); stderr only carried `srv`/`slot` lines. So the table above is computed, not read. For a
-future run: `-lv 4` and `*>&1 | Tee-Object server.log`, or `--fit-target` with a margin instead of a
-blanket `-ngl 99`.
+What was not captured and should be in a re-run: llama.cpp's loader report (`load_tensors: offloaded N/M
+layers to GPU`, `Vulkan1 model buffer size = … MiB`, compute/graph buffer sizes). Stdout went to a
+`.log` that stayed 0 bytes (buffered, lost when the server was killed); stderr only carried `srv`/`slot`
+lines. For a future run: `-lv 4` and `*>&1 | Tee-Object server.log`, or `--fit-target` with a margin
+instead of a blanket `-ngl 99`.
 
-On your settings: **q8_0 KV + q4_0 draft KV only lowers pressure** (≈ 10–20 MiB at 4k ctx), so nothing
-here argues against them — but they are not what makes these models fit or not. The real levers on the
-tight models are `-c`, `-ub` and the drafter's placement (`-ngld 0` if a drafter must live on CPU).
+On settings: **q8_0 KV + q4_0 draft KV only lowers pressure** (≈ 10–20 MiB at 4k ctx), so nothing here
+argues against them — but they are not what makes these models fit. The levers on the tight models are
+`-c`, `-ub` and the drafter's placement (`-ngld 0` if a drafter must live on CPU).
+
+---
 
 ## 8. Prompt-by-prompt correctness (judged by hand; 23 of 24 commands)
-
-**One row is not a verdict.** `util/bench` defaults to `-max-tokens 2048`, and the 27B's
-`ps-sort-subdirs` run was cut off by that cap while still thinking. A token cap is not a fair limit for
-a thinking model, so that row proves nothing about correctness — only that the model is slow. It is
-marked **NOT PROVEN** below and excluded from the score. Before the next scoring run the bench default
-should be raised (4k+) or a truncated generation should be recorded as its own outcome instead of
-silently becoming an empty command.
 
 Mechanical layer first: `util/validate.ps1` (PS parser + cmdlet/parameter existence) — 8 of 24 flagged.
 Then semantics, checked against real objects on this machine (`PSIsDirectory` does not exist on
@@ -531,123 +536,152 @@ Then semantics, checked against real objects on this machine (`PSIsDirectory` do
 Score (23 judged commands): Nemotron **3/3** · 4B-PQ2_0+MTP 2/3 · Ornith+MTP 2/3 · 27B+MTP **2/2**
 (1 not proven) · 4B-PTQ1 1/3 · Qwen3.5-4B 1/3 · 9B-PTQ1 1/3 · 9B-PQ2_0+MTP 0/3.
 
-**Read this as a hint, not a ranking**: 3 prompts per model is far too few (one flip = 33 %), the
-sample is not balanced across families, and the legacy 13-prompt runs scored 9B at 9/13 and 4B at 1/3.
-The one signal that survives the sample size: **failure classes are still exactly the three from
+**Read this as a hint, not a ranking**: 3 prompts per model is far too few (one flip = 33 %), the sample
+is not balanced across families, and the legacy 13-prompt runs scored 9B at 9/13 and 4B at 1/3. The one
+signal that survives the sample size: **failure classes are still exactly the three from
 `TODO_local_bundle.md`** — invented identifiers (`PSIsDirectory`, `Format-Number`, `ConvertTo-String`,
-`Get-Date -DayOffset`, `.Size` on files), inverted/misused comparisons, and mangled `Sort-Object`/
-`if` syntax. Every single failure is mechanically detectable by the Phase 1.1 validator, and none of
-them needed more reasoning — the 9B spent 1209 tokens on a syntax error.
+`Get-Date -DayOffset`, `.Size` on files), inverted/misused comparisons, and mangled `Sort-Object`/`if`
+syntax. Every failure is mechanically detectable by the Phase 1.1 validator, and none of them needed more
+reasoning — the 9B spent 1209 tokens on a syntax error.
 
 Two further observations:
 
 - **Thinking on costs a lot at these speeds**: 15–35 s time-to-command on 4–9B models, with 400–1200
   thinking tokens. The 27B blew the token cap on a trivial prompt. Thinking-off remains the strongest
-  latency lever (§ D5 in PLAN), independent of model choice.
-- **The best model here is not the biggest**: Nemotron-E4B, the only non-qwen35 architecture and the
-  only 3/3, also lands at 15.6 s to command — mid-pack for latency.
+  latency lever, independent of model choice.
+- **The best model here is not the biggest**: Nemotron-E4B, the only non-qwen35 architecture and the only
+  3/3, also lands at 15.6 s to command — mid-pack for latency.
 
-## 9. Artifacts
+---
+
+## 9. Why a 4B at 1.75 bpw feels slow
+
+Short answer: (1) at decode it is *not* slow — it is the fastest thing on this box per model-size;
+(2) prefill on the GPU is genuinely hobbled, because PTQ1_0 has no batched GEMM anywhere; (3) prefill is
+nevertheless only 5–15 % of the wait for psw's 105-token prompt, so "feels slow" is mostly thinking
+tokens at 20–60 t/s.
+
+Derived from §2 + §4.1 + §5 (bytes = file size; GFLOP/s = 2 × params × pp512):
+
+| model | eff. decode bandwidth CPU | prefill GFLOP/s CPU | eff. decode bandwidth Arc | prefill GFLOP/s Arc |
+|---|---|---|---|---|
+| 4B PTQ1_0 | 20.4 GiB/s | 701 | 52.6 GiB/s | 1 826 |
+| Qwen3.5-4B Q4_K_M | **38.7 GiB/s** | 758 | **85.9 GiB/s** | **4 966** |
+| 4B PQ2_0, stock | 23.2 GiB/s | 314 | 48.7 GiB/s | 2 276 |
+| 4B PQ2_0, `+repack` | 28.6 GiB/s | 444 | 48.7 GiB/s | 2 276 |
+| 9B PTQ1_0 | 26.2 GiB/s | 784 | 81.3 GiB/s | 2 037 |
+| 9B PQ2_0, stock | 29.0 GiB/s | 358 | 65.9 GiB/s | 2 586 |
+| 9B PQ2_0, `+repack` | 36.2 GiB/s | 510 | 65.9 GiB/s | 2 586 |
+| Ornith-1.5-9B Q4_K_M | **37.3 GiB/s** | 748 | **109.6 GiB/s** | **6 904** |
+| Bonsai-2.5-27B PTQ1_0-mtp | 27.5 GiB/s | 712 | 80.3 GiB/s | 1 767 |
+| Nemotron-E4B Q4_K_M ¹ | (74.6) | (1 048) | (170.6) | (9 432) |
+
+¹ not comparable, see §4.1.
+
+1. **Decode on CPU**: the memory bus is the wall, and PTQ1_0 is the fastest thing per model-size —
+   23.4 t/s vs 15.2 t/s for the *same* 4.21 B model in Q4_K_M. But PTQ1_0 reaches only 20.4 GiB/s where
+   the mature Q4_K path reaches 38.7 GiB/s: **the PTQ1_0 decode kernel runs at ~53 % of the bandwidth
+   efficiency the same CPU achieves with Q4_K**. PQ2_0 with the opt-in repack gets to 28.6 GiB/s, i.e.
+   between the two. That gap is real but it is not what makes the model feel slow.
+2. **Decode on Arc**: 60.15 t/s = 52.6 GiB/s for the 4B, 80.3 GiB/s for the 27B from the same shader — so
+   the 4B is losing to per-token fixed cost (dispatch), not to bandwidth. The A550M has ~224 GB/s
+   theoretical; nothing here is fixable by quantisation.
+3. **Prefill on CPU is fine**: PTQ1_0 701 GFLOP/s vs Q4_K_M 758 at identical parameter count, i.e.
+   **the PTQ1_0 prefill kernel is at parity with a mature int8 GEMM on the same 6 P-cores**. The ceiling
+   is the laptop CPU (~1.6 TFLOP/s AVX2 int8), not the kernel. PQ2_0 is the one that is behind (314
+   stock, 445 with the opt-in repack) — it is decoding 2-bit fields where PTQ1_0 decodes base-3 trits with
+   a kernel tuned for it.
+4. **Prefill on Arc is where PTQ1_0 is genuinely broken**: 217 t/s vs **590 t/s** for the same 4.21 B
+   shape in Q4_K_M, and 114 vs 375 for the 9B shape. `ggml/src/ggml-vulkan/vulkan-shaders/` contains
+   `dequant_ptq1_0.comp`, `mul_mat_vec_ptq1_0.comp`, `mul_mat_vecq_ptq1_0.comp` — **mat-vec only, no
+   `mul_mm`/batched GEMM pipeline** (Q4_K/Q2_0 have one). `ggml_vk_should_use_mmvq()` routes PTQ1_0 to
+   the mat-vec shader for *all* batch sizes when `int dot` is present (which it is on this Xe1 part), so
+   prefill is a batched mat-vec: 217/60.2 = 3.6× pp/tg, against 590/33.8 = 17.5× for Q4_K_M. The same
+   shape of defect exists on the CPU side — `ptq1-fast.inc` decodes weights once per `PTQ1F_COLS = 8`
+   tokens, so `pp512` walks the weights 64 times — but there the CPU is the binding constraint anyway.
+5. **The 4B is hit hardest** because it has the least arithmetic per byte. At 27B the GPU still reaches
+   80 GiB/s decode and the prefill deficit is diluted by size; at 4B, per-token overhead dominates and
+   the missing GEMM is in plain view.
+
+### 9.1 The prefill fix is real but is not today's latency — thinking is
+
+A batched PTQ1_0 GEMM (Vulkan `mul_mm`-style pipeline; CPU with a K-tiled multi-token path that decodes
+weights once for the whole 512-token batch) would move Arc prefill from ~217 toward the Q4_K_M
+neighbourhood of ~590 t/s for the 4B shape.
+
+**But it would not fix today's latency**, and the numbers say so plainly: `util/bench` reports
+`prompt_n ≈ 105` for every run (the psw system prompt in `internal/prompt/system.go` is ~350 chars), so
+prefill is 105/217 ≈ 0.5 s on the 4B/Arc and 0.9 s on the 9B/Arc out of a 5–20 s wait — 5–15 %.
+Decomposing the 4B/Arc `ps-big-files` run (first token 3.54 s, `</cmd>` 4.90 s, 280 tokens at 59.5 t/s
+≈ 4.7 s of decoding): **~0.5 s prefill, ~3 s thinking, ~1.5 s command+explanation**. Thinking tokens are
+50–70 % of the wait. A 2.7× prefill gain is therefore worth ~0.3 s today; MTP (+80 %) is worth ~2 s.
+
+The GEMM becomes the dominant term only when prompts get long — i.e. in the PLAN Phase 2 harness, where
+an environment block, `list_commands` results and 1–2 repair round-trips push each request to 500–1500
+prefill tokens. At 217 t/s that is 2.3–6.9 s; at 590 t/s it is 0.8–2.5 s. So: engine work worth doing
+before Phase 2.5 scoring, not before Phase 0.1.
+
+---
+
+## 10. Quantisation choice, per backend
+
+| backend | 4B | 9B |
+|---|---|---|
+| CPU, stock kernels | **PTQ1_0** (83.3 / 23.4) — PQ2_0 is 2.3× worse at prefill and at decode 19.5 vs 23.4 | **PTQ1_0** (43.8 / 14.2) |
+| CPU, `GGML_PQ2_REPACK_AVX2=1` | PTQ1_0 still wins prefill (83.3 vs 51.4); **PQ2_0 wins decode** (24.05 vs 23.4) and carries MTP | PTQ1_0 wins prefill (43.8 vs 27.7); **PQ2_0 wins decode** (14.5 vs 14.2) and carries MTP |
+| Arc, no spec | PTQ1_0 (217 / 60.2) | PTQ1_0 (113.8 / 43.9) |
+| Arc, with MTP | **PQ2_0-MTP** (263 / 72.7) beats PTQ1_0 by +21 % prefill / +21 % decode, at the cost of CPU-side throughput | **PQ2_0-MTP** (140.6 / 44.8–48.3) ≈ tie on decode, +24 % prefill |
+
+So the *format* decision is now backend- and harness-shaped rather than one-format-fits-all:
+
+- **CPU-only bundle, no spec:** PTQ1_0 remains the right choice — it is 1.6–2.3× the prefill of anything
+  else at the same size.
+- **CPU-only bundle with working MTP:** PQ2_0 + `GGML_PQ2_REPACK_AVX2=1` is the candidate — it gives up
+  1.6× prefill and gains a head whose CPU gain (+23…+57 %, §4.2) has only been measured on one machine.
+  This is the one open measurement that can change the shipped format.
+- **GPU bundle:** PQ2_0-MTP wins outright (§6).
+
+---
+
+## 11. Open items
+
+1. **CPU MTP on the laptop** — the deciding measurement for §10. Needs
+   `--spec-type draft-mtp --spec-draft-n-max 2` against the §4.1 PQ2_0 rows.
+2. **A batched PTQ1_0 GEMM** — Vulkan `mul_mm` for PTQ1_0, and a CPU K-tiled multi-token path. Worth
+   ~0.3 s per request today, 1.5–4.4 s per request once Phase 2 lengthens the prompts (§9.1).
+3. **Thinking length** is the dominant latency term, not prefill: 50–70 % of the wait, 150–1200 tokens,
+   and the 27B blew the 2048-token cap on a trivial prompt. Thinking on/off is the right next
+   measurement and it is worth more than any engine change.
+4. **`--spec-draft-n-max 2` as the shipped default** — the fork's default of 3 costs 30–45 % of the spec
+   gain at 4B/9B (§6).
+5. **AVX-VNNI variant of the PTQ1_0 kernel** (`/D__AVXVNNI__`, drop `PTQ1A_FORCE_MADD`): legal to test
+   (the two dots are documented as identical), requires runtime dispatch before shipping, gain unmeasured.
+6. **A DRAM/bandwidth reading on both machines** — decode is bandwidth-bound everywhere, and the laptop's
+   asymmetric 8+16 GB layout is currently an unquantified confound in any absolute comparison.
+7. **Quality**: three prompts per model is not a model-selection instrument; the PLAN Phase 1.2 ≥35-task
+   suite is, and none of the speed work changes that.
+
+---
+
+## 12. Artifacts
 
 | path | content |
 |---|---|
-| `util/results/engine/phase1-cpu.log` | raw `llama-bench -o md` output, CPU arm |
+| `util/results/engine/rerun-2026-12-01.log` | 2026-12-01 session: every arm with its argv, env vars, binary path and timestamp; PTQ1_0 `FAST=0/7`, PQ2_0 stock / `PQ2_SGEMM=0` / `--repack 0` / `GGML_PQ2_REPACK_AVX2=1` |
+| `util/results/engine/phase1-cpu.log` | 2026-11-30 raw `llama-bench -o md`, laptop CPU arm (unpinned) |
 | `util/results/engine/phase2-arc.log` | same, Arc arm |
 | `util/results/engine/phase3-spec.log`, `phase3b-nmax.log`, `phase3c-repeat.log`, `phase3d-nemotron.log` | spec A/B, n-max sweep, repeats |
 | `util/results/engine/servers/*.log` | `llama-server` logs for every prompt run |
 | `util/results/prompts/<label>.jsonl` | `util/bench` results: command, explanation, reasoning, timings |
-| `util/ggufinfo.py` | GGUF header inspector used for §3 (no deps, no numpy) |
+| `util/ggufinfo.py` | GGUF header inspector used for §2 (no deps, no numpy) |
+| workstation `bench-logs/`, `README_ptq1-avx2-windows.md` §7.1 | Ryzen 9 5900X sessions A/B, hook A/B, CPU MTP, PPL check |
 
-Reproduce (CPU arm; swap to `build-ptq1-vk` + `-ngl 99 -dev Vulkan1` for the Arc arm):
+Reproduce a CPU arm exactly as in §1.3:
 
 ```powershell
 $b = "D:\Github\llama-prism\build-ptq1\bin\Release\llama-bench.exe"
 & $b -m D:\Models\prism-ml--Ternary-Bonsai-2-4B-gguf\Ternary-Bonsai-2-4B-PTQ1_0.gguf `
-     -p 512 -n 64 -r 2 -t 6 -ngl 0 -fa on -o md
+     -p 512 -n 64 -r 3 -t 6 -ngl 0 -fa on -C 0x555 --cpu-strict 1 -o md
+#   PTQ1_0: 83 t/s pp / 23.4 t/s tg  (with $env:GGML_PTQ1_FAST=0: 21.4 / 14.7)
+#   swap -m to the PQ2_0-MTP file and set $env:GGML_PQ2_REPACK_AVX2=1 for 51.4 / 24.1 (4B)
 ```
-
-## 10. Open points this raises
-
-1. **Thinking length is the dominant latency term, not prefill** (§7): ~50–70 % of the wait, 150–1200
-   tokens, and the 27B blew the 2048-token cap on a trivial prompt. Phase 0.1 (thinking on/off) is
-   therefore the right next measurement, and it is worth more than any engine change.
-2. **`--spec-draft-n-max 2` should be the shipped default**; the fork's default of 3 costs 30–45 % of
-   the spec gain at 4B/9B (`PLAN` open item "MTP/DFlash2 drafters … evaluate in Phase 2.5" — now
-   measured). This is the cheapest decode win available: +57…+84 %.
-3. **A batched PTQ1_0 GEMM is worth ~0.3 s today and 1.5–4.4 s per request once Phase 2's tool/
-   repair round-trips lengthen the prompt** (§6.2) — schedule it before Phase 2.5 scoring, not now.
-4. **PQ2_0's CPU path is a trap**: enabling MTP on 4B/9B silently makes the CPU bundle 3.2× slower at
-   prefill. Any config that switches 4B/9B to PQ2_0 must be GPU-gated.
-5. **27B is not usable with thinking on** at these speeds (129.5 s and still going when the cap hit — the
-   run was truncated, not wrong). If it stays on the ladder it needs thinking-off, or a cap-and-retry
-   policy, **and** the harness's `-max-tokens` default has to be raised so that a slow answer is not
-   scored as a wrong one.
-6. The three-prompt quality numbers are too weak to select a model; PLAN Phase 1.2's ≥35-task suite is
-   the right instrument, and this run changes nothing about that.
-7. **PQ2_0 has no fast CPU kernels** (§11) — the follow-up that would make MTP usable on CPU-only
-   machines. Written up there with a reuse plan and acceptance criteria.
-
-## 11. Future task: fast CPU kernels for PQ2_0 (to make MTP usable without a GPU)
-
-Status: **not started, not scheduled.** Ranks below the Vulkan batched PTQ1_0 GEMM (§6.2) and
-thinking-off (§10.1) on payoff for psw, but above nothing else that is currently known.
-
-### 11.1 Why
-
-MTP at 4B/9B exists only as PQ2_0 (§3), and PQ2_0 has no fast CPU path — the openset kernels are
-gated on `GGML_TYPE_PTQ1_0`. Measured (§4), same 4.2 B / 9.2 B shapes:
-
-| 4B | prefill | decode | | 9B | prefill | decode |
-|---|---|---|---|---|---|---|
-| PTQ1_0 | 115.53 | 29.03 | | PTQ1_0 | 44.70 | 14.39 |
-| PQ2_0 | 35.85 | 19.69 | | PQ2_0 | 19.08 | 11.82 |
-
-That is a **3.2× prefill / 1.5× decode penalty** for the only artifact that carries an MTP head. So on a
-CPU-only machine the +70…+84 % decode win from MTP (§5) is unreachable: you can have PTQ1_0 (fast, no
-head) or PQ2_0+MTP (head, slow). Closing the gap would make **one** artifact the right choice on both
-backends instead of the GPU-only compromise in §6.3.
-
-### 11.2 What already exists and should be reused
-
-The scaffolding in `ptq1-fast.inc` is type-agnostic and is most of the work:
-
-| piece | what it does | reuse |
-|---|---|---|
-| `ptq1f_entry` list + `ptq1f_repack_rows` | per-thread repack of weights into 8-row panels, cached on the source pointer | as-is, new panel format |
-| `ptq1f_quantize_col` | Q8_0-identical activation quantisation into the planar layout (int8 + per-32 `dyv` + per-128 `A`) | as-is |
-| `ptq1f_gemm` / `ptq1f_gemm_tiled` | multi-token passes over 8 token-columns, 16-row blocks, K-sliced so the activation slice stays in L1 | as-is |
-| `ptq1f_wsize` + the `ggml_graph_plan` hunk in `ggml-cpu.c` | per-thread workspace sizing | as-is |
-| `ptq1f_applies` + the `PTQ1F_MIN`/mode ladder | dispatch condition, `GGML_PTQ1_FAST` modes | new type predicate |
-
-### 11.3 What must be written
-
-1. **`pq2f_unpack_block`** — read the real block layout first (`ggml-quants.c` / `ggml-common.h` in the
-   fork), not from assumption: PQ2_0 is reported as ~2.13 bpw with block 128, i.e. 2-bit slots plus
-   scale/offset bytes. Unpacking is shift/mask + `vpshufb` LUT to int8 codes — the *easy* half, since it
-   needs none of PTQ1_0's base-3 trick (`2× vpmulhuw + 2× vpmullw + shifts` per 64 trits).
-2. **The scale/offset term.** PTQ1_0's correction is `Σ_g scale[g] · A[g]` over per-128 activation sums.
-   If PQ2_0 is affine (`q = d·x + m`) rather than scale-only, the kernel needs a second per-block term
-   (`Σ A[g]` and a constant), which changes the inner loop and the workspace layout. **Check this before
-   designing anything** — it is the single biggest unknown.
-3. **A panel format for 2-bit fields**, and the PQ2_0 sibling of the `PTQ1A_DPBUSD` dot chain.
-
-### 11.4 Acceptance criteria (measured on the dev laptop CPU, `-t 6`, pp512/tg64)
-
-- prefill ≥ **90 t/s** on 9B PQ2_0-MTP (from 19.08; PTQ1_0 is 44.70) — i.e. at least PTQ1_0 parity at
-   ~22 % more bytes;
-- decode ≥ **28 t/s** (from 11.82; PTQ1_0 is 14.39);
-- then, with `--spec-type draft-mtp --spec-draft-n-max 2`, decode ≥ **40 t/s** on CPU — the MTP gain was
-   only ever measured on the Arc (§5); on CPU it is still an assumption;
-- correctness gate: `llama-perplexity --kl-divergence` against the stock PQ2_0 path on a fixed text, the
-   same method the branch TODO already lists for the PTQ1_0 modes (the kernels' identity property must
-   hold per mode, not just "it runs").
-
-### 11.5 Risks and non-goals
-
-- **Risk:** PQ2_0 may be an offset quantisation → extra per-block term (see 11.3.2), which weakens the
-  win and complicates the repack.
-- **Risk:** the 2-bit layout may not be panel-friendly (128 weights per block across 32 bytes needs a
-  byte-level transpose like PTQ1_0's 5-trit packing).
-- **Non-goal:** Vulkan work. PQ2_0 already has `mul_mat_vec*` shaders, and its prefill would need the
-  same batched GEMM that PTQ1_0 lacks (§6.2) — one shader effort, not two.
-- **Non-goal:** changing the shipped format decision. D6/D7 in the PLAN stand until this is measured.
