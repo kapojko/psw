@@ -6,8 +6,10 @@ response parser (`internal/prompt.ParseResponse`), so the numbers and the failur
 psw would actually see.
 
 Related documents:
-- `../TODO_local_bundle.md` — what we are trying to decide, verified facts, results, open questions
-- `D:\Github\llama-prism\TODO_ptq1-avx2-windows.md` — the patched llama.cpp fork (PTQ1_0 kernels)
+- `../PLAN_local_bundle.md` — the plan of record (phases, decisions, targets)
+- `../REPORT_model_bench.md` — measurement record: engine kernels, CPU/GPU throughput, model results
+- `D:\Github\llama-prism\README_ptq1-avx2-windows.md` — the patched llama.cpp fork (PTQ1_0 kernels)
+- `toolcheck.ps1` — D4 tool-calling verification: starts a server, runs the search→submit loop, prints each `tool_calls` turn
 
 ## What it measures
 
@@ -59,7 +61,7 @@ computed property, port→PID→process chains, `Compress-Archive` exclusions, a
 
 `llama-bench` measures synthetic pp/tg with no template, no system prompt and no streaming, so it
 cannot answer "how long until I can run the command". It was used for the engine A/B (prompt reading vs
-decoding speed); those numbers live in `../TODO_local_bundle.md`.
+decoding speed); those numbers live in `../REPORT_model_bench.md`.
 
 ## Results
 
