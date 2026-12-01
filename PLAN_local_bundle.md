@@ -115,8 +115,35 @@ self-contained** so any grep hit is interpretable without surrounding context:
 
 Machine state (installed modules, drives, services keyed on invariant `Name`) is appended as searchable
 lines, rebuilt per machine — never prompt-injected. Corpus size is decoupled from prefill: ~100k tokens
-on disk is fine; only capped hits enter context. The validator (§2.1) reads the same index for its
-existence checks and nearest-match suggestions (§1.4).
+on disk is fine; only capped hits enter context. The validator (§2.1) reads the same **mechanical
+skeleton** (names/types — available before any curation) for its existence checks and nearest-match
+suggestions (§1.4); it never needs the curated descriptions.
+
+**Authoring workflow — combined mechanical + strong LLM, but the LLM part is dev-time only.**
+Ordering note: the skeleton (step 1) is the first deliverable and breaks the apparent corpus↔validator
+cycle — authoring-time verification uses the **already-existing provisional validator**
+(`util/validate.ps1`), not the Phase 2 layered one, so corpus work never waits for Phase 2:
+
+1. **Mechanical skeleton**: a build script reflects `Get-Command`/metadata and emits every index and
+   parameter line with an **empty description slot**.
+2. **LLM fills the slots** (one cmdlet/parameter at a time; any strong model — teacher box or an API,
+   network is fine at dev time): sources are the skeleton + en-US `Get-Help` text (`Update-Help
+   -UICulture en-US` on the dev box) + MS Learn docs. Output is a **frozen curated text file that
+   ships in the bundle** — authored once, not per machine.
+3. **Recipes are LLM-drafted and mechanically verified**: each candidate one-liner must parse, pass
+   the provisional validator (`util/validate.ps1` — syntax + cmdlet/parameter existence), and execute
+   against a small fixture with an assert — only verified recipes ship (execution is the real gate:
+   property-level hallucinations fail at runtime regardless of static checks; same filter philosophy
+   as the teacher-data pipeline, §4.2).
+4. **Mechanical gates on all curated text**: every cmdlet/parameter name mentioned in a description
+   must resolve against the reflection skeleton (hallucinated names are rejected, not shipped);
+   human spot-review per family for style — validity ≠ elegance.
+5. **Runtime build is purely mechanical and offline**: reflection skeleton + shipped curated text +
+   machine-state lines → corpus cache. **No LLM anywhere in the runtime path.**
+
+Coverage fallback: curated text targets the built-in Microsoft cmdlets. A module cmdlet on the user's
+machine with no shipped description still gets a name-only line (greppable), optionally with whatever
+local `Get-Help` synopsis exists — degraded but never blocking, and never LLM-generated at runtime.
 
 ### 1.2 Engine integration shape
 
