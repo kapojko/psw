@@ -113,7 +113,8 @@ Subcommands:
   `pi -p --model <M> --mode json --no-session ...` per item in a `-TempDir` workdir, `task.md`
   attached, pi writes `result.json`; the script merges it and re-validates mechanically (the hard
   gate). Requires `-Limit`, `-Model`, `-TempDir`; optional `-Only` (name wildcards), `-Recipes`,
-  `-Force` (re-author non-reviewed items), `-IncludeNonBuiltin` (default scope: built-in Microsoft
+  `-Force` (re-author non-reviewed items), `-RetryFailed` (re-author only `filled` items with
+  problems or unfilled non-common parameter descriptions), `-IncludeNonBuiltin` (default scope: built-in Microsoft
   cmdlets), `-Thinking`, `-TimeoutSec`. Examples may carry a
   dev-time `fixture`. Status flow: `empty → filled → verified → reviewed` (reviewed is manual,
   never overwritten). Token/cost accounting parsed from pi's json events (Strata-served models

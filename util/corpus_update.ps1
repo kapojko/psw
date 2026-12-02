@@ -22,6 +22,7 @@
 #   pwsh -File util/corpus_update.ps1 validate -TempDir D:\Temp
 #   pwsh -File util/corpus_update.ps1 author -Limit 2 -Model minimax/MiniMax-M3.1-Flash -Only Get-Date,Get-ChildItem -TempDir D:\Temp
 #   pwsh -File util/corpus_update.ps1 author -Limit 3 -Model minimax/MiniMax-M3.1-Flash -Recipes -TempDir D:\Temp
+#   pwsh -File util/corpus_update.ps1 author -Limit 100 -RetryFailed -Model minimax/MiniMax-M3.1-Flash -TempDir D:\Temp
 #
 # Runs under pwsh 7 or Windows PowerShell 5.1. All verdicts (syntax/execution) are produced
 # by pwsh.exe (PowerShell 7) - the target engine (PLAN decision D11: 5.1 support dropped).
@@ -33,6 +34,7 @@ param(
     [string[]]$Only,
     [switch]$Recipes,
     [switch]$Force,
+    [switch]$RetryFailed,
     [switch]$IncludeNonBuiltin,
     [int]$TimeoutSec = 600,
     [int]$ExampleTimeoutSec = 30,
@@ -815,19 +817,23 @@ function Invoke-Author {
         $candidates = @($recipeRows | Where-Object {
             $r = $_
             $statusOk = ($r.status -eq 'empty') -or ($Force -and $r.status -ne 'reviewed')
+            $retryOk = $r.status -eq 'filled' -and @($r.problems | Where-Object { $_ }).Count -gt 0
+            $pickOk = $(if ($RetryFailed) { $retryOk } else { $statusOk })
             $nameOk = (-not $Only) -or (@($Only | Where-Object { $r.id -like $_ }).Count -gt 0)
-            $statusOk -and $nameOk
+            $pickOk -and $nameOk
         })
     } else {
         $candidates = @($cmdlets | Where-Object {
             $r = $_
             $statusOk = ($r.status -eq 'empty') -or ($Force -and $r.status -ne 'reviewed')
+            $retryOk = $r.status -eq 'filled' -and (@($r.problems | Where-Object { $_ }).Count -gt 0 -or @($r.parameters | Where-Object { -not $_.common -and [string]::IsNullOrWhiteSpace($_.description) }).Count -gt 0)
+            $pickOk = $(if ($RetryFailed) { $retryOk } else { $statusOk })
             $scopeOk = $r.builtin -or $IncludeNonBuiltin -or $Only
             $nameOk = (-not $Only) -or (@($Only | Where-Object { $r.name -like $_ }).Count -gt 0)
-            $statusOk -and $scopeOk -and $nameOk
+            $pickOk -and $scopeOk -and $nameOk
         } | Sort-Object { $_.name })
     }
-    if (@($candidates).Count -eq 0) { 'author: nothing to fill (use -Force to re-author, -Only to target, -IncludeNonBuiltin to widen scope)'; return }
+    if (@($candidates).Count -eq 0) { 'author: nothing to fill (use -Force to re-author, -RetryFailed for problem items, -Only to target, -IncludeNonBuiltin to widen scope)'; return }
     $take = @($candidates | Select-Object -First $Limit)
     "author: $($take.Count) item(s), model=$Model"
 

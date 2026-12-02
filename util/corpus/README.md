@@ -48,13 +48,15 @@ pwsh -File util/corpus_update.ps1 validate -TempDir D:\Temp   # re-run all mecha
 | `-Only a,b,c` | name wildcards to target specific cmdlets/recipes (comma list or array) |
 | `-Recipes` | author recipes instead of cmdlet cards |
 | `-Force` | re-author `filled`/`verified` items too (`reviewed` is never touched) |
+| `-RetryFailed` | re-author only `filled` items with problems or unfilled non-common parameter descriptions (never `verified`/`reviewed`) |
 | `-IncludeNonBuiltin` | widen scope beyond built-in Microsoft modules (default: built-ins only) |
 | `-Thinking <level>` | pass-through to pi (`off|minimal|low|medium|high|...`); default: pi's own default |
 | `-TimeoutSec N` | per-item pi timeout (default 600; local models may need 1800) |
 | `-ExampleTimeoutSec N` | per-example execution timeout (default 30) |
 | `-Clean` | delete workdirs of verified items (default: keep everything for inspection) |
 
-Selection without `-Only`: first N unfilled **built-in** cmdlets, alphabetical. For a full fill,
+Selection without `-Only`: first N unfilled **built-in** cmdlets, alphabetical (`-RetryFailed`
+instead selects problem items). For a full fill,
 just repeat `author -Limit 50 ...` — it is **abort-safe and resumable** (see below).
 
 ## Files
@@ -145,22 +147,20 @@ step 4: validity ≠ elegance).
 (`-Include` description) and marked `reviewed`; `Rename-Item`, `Get-Command`, `Get-Member` and the
 11 reflection-gap items re-authored with deepseek-v4.1-flash, all `verified`. Current state:
 **71/1726 cmdlet cards curated (70 verified + 1 reviewed), 10/10 recipes execution-verified,
-`validate` 81/81 clean.** Remaining: bulk-fill the 313 empty built-in cards (`author` defaults to
+`validate` 81/81 clean.** Remaining: bulk-fill the empty built-in cards (`author` defaults to
 built-ins; `-IncludeNonBuiltin` for the rest), then `check` + `validate`.
 
-**Bulk-run recovery (if items failed with "result invents parameter")**: early skeletons could
-have empty parameter lists for commands from not-yet-imported modules (fixed in `update` since).
-After the run finishes: `update` (refresh skeletons), then re-author items whose non-common
-parameter descriptions are still empty (note: `validate` clears the `problems` array, so filter
-on empty descriptions, not on problems):
+**Bulk-run recovery**: if items fail (gate problems, or descriptions dropped by an early
+machinery bug — e.g. the reflection gap, fixed since), re-author them without picking names:
 
 ```powershell
-$bad = @(Get-Content util/corpus/cmdlets.jsonl -Encoding UTF8 | ForEach-Object { ConvertFrom-Json $_ } |
-    Where-Object { $_.status -ne 'empty' -and @($_.parameters | Where-Object { -not $_.common -and [string]::IsNullOrWhiteSpace($_.description) }).Count -gt 0 } |
-    ForEach-Object name)
-pwsh -File util/corpus_update.ps1 author -Limit $bad.Count -Model neuralwatt/deepseek-v4.1-flash -Only ($bad -join ',') -Force -TempDir D:\Temp
+pwsh -File util/corpus_update.ps1 author -Limit 100 -RetryFailed -Model neuralwatt/deepseek-v4.1-flash -TempDir D:\Temp -Clean
 pwsh -File util/corpus_update.ps1 validate -TempDir D:\Temp
 ```
+
+`-RetryFailed` selects `filled` items with recorded problems **or** unfilled non-common
+parameter descriptions (the latter matters because `validate` clears the `problems` array).
+Repeat until clean; an item failing twice usually needs a manual look, not a third blind retry.
 
 `validate` enforces completeness: a filled item with any unfilled non-common parameter
 description cannot reach `verified`. Transient sandbox file locks (AV/indexer) are retried once.
@@ -168,11 +168,14 @@ description cannot reach `verified`. Transient sandbox file locks (AV/indexer) a
 ## Bulk fill workflow
 
 ```powershell
-# repeat until check shows 0 unfilled built-ins; abort-safe at any point
-pwsh -File util/corpus_update.ps1 author -Limit 50 -Model neuralwatt/deepseek-v4.1-flash -TempDir D:\Temp
+# bulk fill: repeat in chunks, or one big -Limit overnight; abort-safe and resumable at any point
+pwsh -File util/corpus_update.ps1 author -Limit 500 -Model neuralwatt/deepseek-v4.1-flash -TempDir D:\Temp -Clean
 pwsh -File util/corpus_update.ps1 check
 # recipes (10 seeds):
 pwsh -File util/corpus_update.ps1 author -Limit 10 -Model neuralwatt/deepseek-v4.1-flash -Recipes -TempDir D:\Temp
+# after the bulk run: full re-check, then retry whatever failed (repeat until clean)
+pwsh -File util/corpus_update.ps1 validate -TempDir D:\Temp
+pwsh -File util/corpus_update.ps1 author -Limit 100 -RetryFailed -Model neuralwatt/deepseek-v4.1-flash -TempDir D:\Temp -Clean
 # final gate + spot-review per family, then mark reviewed manually
 pwsh -File util/corpus_update.ps1 validate -TempDir D:\Temp
 ```
