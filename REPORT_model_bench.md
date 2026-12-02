@@ -31,11 +31,18 @@ most trustworthy; it is CPU-only, so it contributes nothing to §5 or §6.
 
 | arm | binary | what it is |
 |---|---|---|
-| CPU | `D:\Github\llama-prism\build-ptq1\bin\Release` | branch `ptq1-cpu` @ `1afe22b9f`, `-DGGML_VULKAN=OFF`, `-DGGML_CUDA=OFF`, `-DLLAMA_CURL=OFF`, `-DLLAMA_BUILD_TESTS=OFF`, `CMAKE_C_FLAGS=/arch:AVX2 /D__FMA__ /D__F16C__ /DPTQ1A_FORCE_MADD`, `CMAKE_CXX_FLAGS=/arch:AVX2`; `GGML_NATIVE=ON`, `GGML_OPENMP=ON`, `BUILD_SHARED_LIBS=ON`, `GGML_CPU_ALL_VARIANTS=OFF`, `GGML_BACKEND_DL=OFF` |
-| GPU | `D:\Github\llama-prism\build-ptq1-vk\bin\Release` | same source and flags, `-DGGML_VULKAN=ON` (dev laptop only) |
+| CPU (measured) | `D:\Github\llama-prism\build-ptq1\bin\Release` | branch `ptq1-cpu` @ `1afe22b9f`, `-DGGML_VULKAN=OFF`, `-DGGML_CUDA=OFF`, `-DLLAMA_CURL=OFF`, `-DLLAMA_BUILD_TESTS=OFF`, `CMAKE_C_FLAGS=/arch:AVX2 /D__FMA__ /D__F16C__ /DPTQ1A_FORCE_MADD`, `CMAKE_CXX_FLAGS=/arch:AVX2`; `GGML_NATIVE=ON`, `GGML_OPENMP=ON`, `BUILD_SHARED_LIBS=ON`, `GGML_CPU_ALL_VARIANTS=OFF`, `GGML_BACKEND_DL=OFF`. Every CPU number in §4 came from this build |
+| GPU (measured) | `D:\Github\llama-prism\build-ptq1-vk\bin\Release` | same source and flags, `-DGGML_VULKAN=ON` (dev laptop only) |
+| CPU (pinned, vendored) | `psw\engine\win-x64-cpu` | `ptq1-cpu` @ `6e8cc2cea`, `GGML_NATIVE=OFF`, explicit `/arch:AVX2`, OpenMP left on, `--target llama-server`; 8 files + 4 VC++ runtime DLLs, SHA256 in its `manifest.json` |
 
 The same source and the same CPU-arm flags were built on all three machines: MSVC 19.41 on the dev
-laptop, MSVC 19.44 on the workstation, MSVC 19.37 on the second laptop.
+laptop, MSVC 19.44 on the workstation, MSVC 19.37 on the second laptop. The pinned profile (§3.4) differs
+from the measured one in three flags (no `GGML_NATIVE`, no `GGML_OPENMP`, no `/D` defines). Checked on the
+second laptop it lands inside that machine's own session spread — 4B pp512/tg64 79.02 ± 5.12 /
+26.12 ± 0.81 (pinned) vs 81.10 ± 0.10 / 23.90 ± 0.11 (measured), 9B 45.16 ± 0.27 / 14.99 ± 0.85 vs
+43.35 ± 0.10 / 15.03 ± 0.07 — so no regression, and no gain worth chasing. It was **not** re-measured on
+the other two machines: read every §4 number as belonging to the measured build, and the vendored engine
+as the same kernels with a reproducible flag set.
 
 `1afe22b9f` = fork base `43f31f400` (`PrismML-Eng/llama.cpp`, `prism`) + `36b99d75b` (PTQ1_0 AVX2 kernels
 ported from openset-llm) + `3e6e85f6f` (two hooks in `ggml-cpu.c`) + `7a0be8774` (docs) + `5220ee6de`
@@ -242,34 +249,52 @@ is stdlib-only Python.
 ```powershell
 git clone https://github.com/kapojko/llama.cpp D:\Github\llama-prism
 cd D:\Github\llama-prism
-git checkout ptq1-cpu            # 1afe22b9f
+git checkout ptq1-cpu            # 6e8cc2cea; §4 numbers were taken on 1afe22b9f, docs-only difference
 
 # CPU arm (§4.1, §4.2, §4.3) — the only build allowed to produce CPU numbers
 cmake -S D:\Github\llama-prism -B D:\Github\llama-prism\build-ptq1 `
-      -DGGML_VULKAN=OFF -DLLAMA_CURL=OFF -DLLAMA_BUILD_TESTS=OFF `
-      "-DCMAKE_C_FLAGS=/arch:AVX2 /D__FMA__ /D__F16C__ /DPTQ1A_FORCE_MADD" `
-      "-DCMAKE_CXX_FLAGS=/arch:AVX2"
-cmake --build D:\Github\llama-prism\build-ptq1 --config Release -j 14
+      -DGGML_NATIVE=OFF -DGGML_VULKAN=OFF -DGGML_CUDA=OFF `
+      -DLLAMA_CURL=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF `
+      "-DCMAKE_C_FLAGS=/arch:AVX2" "-DCMAKE_CXX_FLAGS=/arch:AVX2"
+cmake --build D:\Github\llama-prism\build-ptq1 --target llama-server --config Release -j 14
 
 # GPU arm (§5) — same source, Vulkan on
 cmake -S D:\Github\llama-prism -B D:\Github\llama-prism\build-ptq1-vk `
-      -DGGML_VULKAN=ON -DLLAMA_CURL=OFF -DLLAMA_BUILD_TESTS=OFF `
-      "-DCMAKE_C_FLAGS=/arch:AVX2 /D__FMA__ /D__F16C__ /DPTQ1A_FORCE_MADD" `
-      "-DCMAKE_CXX_FLAGS=/arch:AVX2"
+      -DGGML_NATIVE=OFF -DGGML_VULKAN=ON -DLLAMA_CURL=OFF -DLLAMA_BUILD_TESTS=OFF `
+      "-DCMAKE_C_FLAGS=/arch:AVX2" "-DCMAKE_CXX_FLAGS=/arch:AVX2"
 cmake --build D:\Github\llama-prism\build-ptq1-vk --config Release -j 14
 ```
 
-`/D__FMA__ /D__F16C__` are mandatory: the PTQ1 kernel is guarded by
-`#if defined(__AVX2__) && defined(__FMA__) && defined(__F16C__)` and MSVC never defines the latter two, so
-without them the fast path compiles out silently. `PTQ1A_FORCE_MADD` pins the `vpmaddubsw` dot, because
-ggml's MSVC branch never defines `__AVXVNNI__` (the compiler *can* emit `vpdpbusd` from
-`_mm256_dpbusd_avx_epi32` under `/D__AVXVNNI__`, but the binary would then fault on 4 of 5 fleet
-machines — that variant needs runtime dispatch and is unmeasured).
+`GGML_NATIVE=OFF` with an explicit `/arch:AVX2` is what makes the artifact reproducible. On MSVC,
+`GGML_NATIVE` is not `-march=native`: `FindSIMD.cmake` compiles and *executes* a probe and then sets
+`/arch:AVX2` or `/arch/AVX512` for the build host, so a native build made on an AVX-512 machine (the Xeon
+in §3.3) faults on every other one. Pinning the flag costs nothing: Ryzen 5 6600H, 4B pp512/tg64
+80.85 / 24.29 non-native vs 81.10 / 23.90 native, 9B 43.75 / 14.87 vs 43.35 / 15.03 — all inside ±2 %.
+`GGML_OPENMP` stays at its default (On). Turning it off drops the `vcomp140.dll` dependency and is free for
+plain PTQ1_0 decode (4B `tg128` 24.8–25.1 vs 24.2–24.4 t/s), but it **collapses speculative decoding**:
+the same 4B PQ2_0 model with `--spec-draft-n-max 2` runs at 2.8 t/s instead of 23.5–23.7 (three builds
+checked: `NATIVE=ON/OPENMP=ON` 23.5, `NATIVE=OFF/OPENMP=ON` 23.7, `NATIVE=OFF/OPENMP=OFF` 2.8). Keep it
+on and ship `vcomp140.dll`.
+The remaining runtime dependency is the VC++ redistributable (`msvcp140.dll`, `vcruntime140.dll`,
+`vcruntime140_1.dll`); ship those too or build with `-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded`.
 
-`GGML_NATIVE=ON` (the default) overrides the arch flags for ggml-cpu objects. Both builds are
-shared-library: copy the whole `bin/Release` directory, never just the `.exe`. Build gotcha: piping
-MSBuild output into `Select-Object -First N` kills it mid-run and leaves stale `.obj` locks — redirect to a
-file instead.
+The `/D__FMA__ /D__F16C__` that older notes in this file insisted on are **not** what enables the fast
+path: under the Visual Studio generator those `CMAKE_C_FLAGS` defines reach no `ggml-cpu` compile line
+(verified against all 73 `CL.command.1.tlog` files of `build-ptq1`), and `ggml-cpu-impl.h` defines both
+macros itself for MSVC + AVX2, before `ptq1-fast.inc` is included. `PTQ1A_FORCE_MADD` is likewise
+inert unless `__AVXVNNI__` is defined, which an `/arch:AVX2` build never does. If `GGML_PTQ1_FAST=7`
+ever measures like `FAST=0`, check the guard in `ptq1-avx2.inc` and the include order — do not assume a
+missing `/D`.
+
+The shipped set is 9 files, 14.5 MiB: `llama-server.exe`, `llama-server-impl.dll`, `llama-common.dll`,
+`llama.dll`, `ggml.dll`, `ggml-base.dll`, `ggml-cpu.dll`, `mtmd.dll`, `vcomp140.dll`. `mtmd.dll` is
+imported by `llama-server-impl.dll` and `vcomp140.dll` by `ggml-cpu.dll`/`ggml-base.dll`; missing either
+one makes the exe exit with `0xC0000135` before it prints anything. The dev bundle in the psw repo
+(`engine/win-x64-cpu/`) is this set plus `msvcp140.dll`, `vcruntime140.dll`, `vcruntime140_1.dll`, with the
+flags and SHA256 in its `manifest.json`.
+
+Build gotcha: piping MSBuild output into `Select-Object -First N` kills it mid-run and leaves stale
+`.obj` locks — redirect to a file instead.
 
 Sanity checks:
 
@@ -398,6 +423,34 @@ What the second machine adds:
   +23…+57 % does (§4.2 and §4.3 are the only evidence that it does, and both are single-session).
   On the second laptop the answer is "not enough" (§4.3); on the 5900X it is "yes". The dev laptop has
   no CPU MTP measurement at all.
+
+### 4.5 Head-to-head: PTQ1_0 vs PQ2_0-MTP on CPU (second laptop, one session)
+
+The two formats are the same base model. Decode is `llama-cli`, 128 tokens, `--temp 0`, `-t 12`, two runs
+each; PQ2_0 rows use `--spec-type draft-mtp --spec-draft-n-max 2`.
+
+| arm | 4B pp512 | 4B decode | 9B pp512 | 9B decode |
+|---|---|---|---|---|
+| PTQ1_0, `FAST=7` (`llama-bench`) | 81.1 | 23.90 | 43.4 | 15.03 |
+| PTQ1_0, `FAST=7` (`llama-cli`) | — | 24.2–24.6 | — | 15.2 |
+| PQ2_0 stock + MTP | — | 23.7–23.8 | — | 13.6–13.7 |
+| PQ2_0 `+PQ2_REPACK_AVX2` + MTP | — | 23.8–24.3 | — | 13.3–13.7 |
+| PQ2_0 `+PQ2_REPACK_AVX2`, no spec (`llama-bench`) | 50.1 | 26.49 | 20.7 | 15.88 |
+
+- **Prefill: PTQ1_0 by 1.6× (4B) and 2.1× (9B).** Unaffected by MTP.
+- **Decode: a wash at 4B, PTQ1_0 ahead at 9B.** MTP does not rescue PQ2_0 on a 6-core CPU, and the opt-in
+  repack adds nothing on top of it (24.0 vs 23.75 at 4B; 13.5 vs 13.65 at 9B): spec decoding already
+  touches those weights through the batched verify, so the m = 1 gemv stops being the hot path.
+- **`GGML_OPENMP=OFF` breaks MTP, not plain decoding:** the same 4B PQ2_0 + MTP arm runs 23.5–23.7 t/s with
+  OpenMP on and 2.8 t/s with it off, while PTQ1_0 decode is unchanged (24.8–25.1 vs 24.2–24.4 at `tg128`).
+  Build the engine with OpenMP on.
+- **No quality A/B between the formats exists.** 2.13 bpw plus a Q8_0 head vs 1.75 bpw ternary is a
+  hypothesis about quality, not a measurement, and PQ2_0 costs 33 % more bytes at 4B.
+
+For a CPU-only bundle this makes **PTQ1_0** the default: faster prefill everywhere, equal or better decode
+on both laptops, no spec head, no runtime env var, smaller file. PQ2_0-MTP stays the arm of choice where a
+head pays — the Arc (+80 % decode, §6) and, pending a re-measure with the same prompt and temperature, the
+12-core desktop.
 
 ---
 
@@ -695,20 +748,19 @@ before Phase 2.5 scoring, not before Phase 0.1.
 | backend | 4B | 9B |
 |---|---|---|
 | CPU, stock kernels | **PTQ1_0** (83.3 / 23.4) — PQ2_0 is 2.3× worse at prefill and at decode 19.5 vs 23.4 | **PTQ1_0** (43.8 / 14.2) |
-| CPU, `GGML_PQ2_REPACK_AVX2=1` | PTQ1_0 still wins prefill (83.3 vs 51.4); **PQ2_0 wins decode** (24.05 vs 23.4) and carries MTP | PTQ1_0 wins prefill (43.8 vs 27.7); **PQ2_0 wins decode** (14.5 vs 14.2) and carries MTP |
+| CPU, `GGML_PQ2_REPACK_AVX2=1`, no spec | PTQ1_0 still wins prefill (83.3 vs 51.4); **PQ2_0 wins decode** (24.05 vs 23.4) | PTQ1_0 wins prefill (43.8 vs 27.7); **PQ2_0 wins decode** (14.5 vs 14.2) |
+| CPU, `+PQ2_REPACK_AVX2` with MTP (§4.5) | wash: PTQ1_0 24.2–24.6 vs PQ2_0 23.7–24.3 | **PTQ1_0** 15.2 vs 13.3–13.7 |
 | Arc, no spec | PTQ1_0 (217 / 60.2) | PTQ1_0 (113.8 / 43.9) |
 | Arc, with MTP | **PQ2_0-MTP** (263 / 72.7) beats PTQ1_0 by +21 % prefill / +21 % decode, at the cost of CPU-side throughput | **PQ2_0-MTP** (140.6 / 44.8–48.3) ≈ tie on decode, +24 % prefill |
 
 So the *format* decision is now backend- and harness-shaped rather than one-format-fits-all:
 
-- **CPU-only bundle, no spec:** PTQ1_0 remains the right choice — it is 1.6–2.3× the prefill of anything
-  else at the same size.
-- **CPU-only bundle with working MTP:** PQ2_0 + `GGML_PQ2_REPACK_AVX2=1` is the candidate — it gives up
-  1.6× prefill and gains a head whose CPU gain is +23…+57 % on the 5900X (§4.2) but only +7…+20 % on the
-  second laptop (§4.3). On the second laptop that is not enough to pass PTQ1_0 on decode (22.1 vs
-  23.90 at 4B, 13.5 vs 15.03 at 9B), so the format still flips only on the machine where MTP is cheap
-  relative to the base decode. The open question is which behaviour is representative, not whether MTP
-  works at all.
+- **CPU-only bundle, no spec:** PTQ1_0 — 1.6–2.3× the prefill of anything else at the same size.
+- **CPU-only bundle, the v1 decision:** **PTQ1_0**, after the head-to-head in §4.5. A working MTP does not
+  change that on a 6-core CPU (4B 23.7–24.3 vs 24.2–24.6, 9B 13.3–13.7 vs 15.2 t/s), it costs a runtime
+  env var, a bigger file, and it collapses if the engine is built without OpenMP. The 5900X reading that
+  made PQ2_0 look like the CPU winner (+23 %/+57 % MTP) is a single session, not reproduced, and its MTP
+  runs did not use the same prompt/temperature as the head-to-head — treat it as open, not as evidence.
 - **CPU-only bundle on the Ryzen 9 5900X:** with MTP that machine reaches 27.9 t/s (4B) and 22.6 (9B),
   against 25.2 and 16.5 for PTQ1_0 in §4.2. Indicative only: the PTQ1_0 rows and the MTP rows come from
   different sessions there, and only the ratios in that section are trusted.
@@ -752,6 +804,7 @@ So the *format* decision is now backend- and harness-shaped rather than one-form
 | `util/results/prompts/<label>.jsonl` | `util/bench` results: command, explanation, reasoning, timings |
 | `util/ggufinfo.py` | GGUF header inspector used for §2 (no deps, no numpy) |
 | workstation `bench-logs/`, `README_ptq1-avx2-windows.md` §7.1 | Ryzen 9 5900X sessions A/B, hook A/B, CPU MTP, PPL check |
+| `psw engine/win-x64-cpu/manifest.json` | the vendored CPU engine: pinned SHA, build flags, per-file SHA256, runtime env |
 | `D:\Source\psw\bench-logs\r6600h-session.log` | 2026-12-02 second-laptop session: every arm with its argv, env vars, binary path and timestamp |
 | `D:\Source\psw\bench-logs\r6600h-<arm>.log` | one file per arm (`4b-ptq1-fast0`, `4b-pq2-repack`, `27b-ptq1-fast7`, `4b-pq2-mtp-r1`, …) |
 | `D:\Source\psw\bench-logs\r6600h-run.ps1` | the runner that produced them (stages 1–4) |

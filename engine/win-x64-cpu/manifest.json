@@ -1,0 +1,78 @@
+{
+  "profile": "win-x64-cpu",
+  "engine": {
+    "repo": "https://github.com/kapojko/llama.cpp",
+    "branch": "ptq1-cpu",
+    "commit": "6e8cc2cea",
+    "base": "PrismML-Eng/llama.cpp, branch prism, 43f31f400"
+  },
+  "isa": "avx2 + fma + f16c (no avx-512, no avx-vnni)",
+  "build": {
+    "date": "2026-12-02",
+    "toolchain": "MSVC 19.37.32822.0, CMake 3.28.1, Visual Studio 17 2022 generator",
+    "target": "llama-server",
+    "cmake": "cmake -S . -B build-engine-cpu -DGGML_NATIVE=OFF -DGGML_VULKAN=OFF -DGGML_CUDA=OFF -DLLAMA_CURL=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF \"-DCMAKE_C_FLAGS=/arch:AVX2\" \"-DCMAKE_CXX_FLAGS=/arch:AVX2\"",
+    "version_string": "0.7.0-dev (build 12269, commit 6e8cc2cea)",
+    "notes": "GGML_OPENMP stays ON on purpose: with it off, speculative decoding collapses (4B PQ2_0 + draft-mtp runs 2.8 t/s instead of ~23.7)."
+  },
+  "runtime_env": {
+    "GGML_PTQ1_FAST": "leave unset (default 7 = PTQ1_0 fast path on)",
+    "GGML_PQ2_REPACK_AVX2": "set to 1 for PQ2_0 models without speculative decoding (default off); no effect and no need with MTP; never set in a Vulkan build",
+    "PQ2_SGEMM": "leave unset (tiled PQ2_0 GEMM on; 0 is the slow A/B arm)",
+    "GGML_OPENMP": "build-time only; this build needs vcomp140.dll, shipped here"
+  },
+  "files": {
+    "llama-server.exe": {
+      "sha256": "18f49e68894ff0dfab1cb1d8d1e080b1d4e71547f02982121631e1aac0ccc4bf",
+      "source": "engine build"
+    },
+    "llama-server-impl.dll": {
+      "sha256": "3790dfa4fd90b010e83f904907db6b0f4b14fef3ae4786c8996c326b821387b5",
+      "source": "engine build"
+    },
+    "llama-common.dll": {
+      "sha256": "b8e5cac84114ca1ad1bf0b87d3e3af5fd01836d5507ca098cc67f74f8296d14b",
+      "source": "engine build"
+    },
+    "llama.dll": {
+      "sha256": "23a9ec301752b116b5cfebe9ee7737cf5807313b2db1ce2b9b897293fc5c1b76",
+      "source": "engine build"
+    },
+    "ggml.dll": {
+      "sha256": "32b271d0b3e860fb08c1ca76079f8808b6c9e370efdead2ec083c4719e50da86",
+      "source": "engine build"
+    },
+    "ggml-base.dll": {
+      "sha256": "066aaea8822fbb177d81b8fd36364b4d70775ee39fb04a326e25fceefe9cae5d",
+      "source": "engine build"
+    },
+    "ggml-cpu.dll": {
+      "sha256": "2122f18c8ea349aa52a05bf95345ba0a03fe973dafd7c6811f6c2124247abd6a",
+      "source": "engine build"
+    },
+    "mtmd.dll": {
+      "sha256": "78f7210f08d31d12a88c5d88efe74cc21b0430d9dedb1edc7612a277ba099beb",
+      "source": "engine build"
+    },
+    "msvcp140.dll": {
+      "sha256": "7c26614e1d733892c2deac7e245ce115504b1d80592dd0a01b08e3e5a55f89ca",
+      "source": "Microsoft VC++ redistributable",
+      "version": "14.51.36247.0"
+    },
+    "vcruntime140.dll": {
+      "sha256": "d1f4225df2cd877dbf130d5668a021dce3f94118455ff5ec952061c30afc9ce7",
+      "source": "Microsoft VC++ redistributable",
+      "version": "14.51.36247.0"
+    },
+    "vcruntime140_1.dll": {
+      "sha256": "a7146c08f89fe5b04541ab507cdb59ff7b44534d4ba3c668a426c6450a03434e",
+      "source": "Microsoft VC++ redistributable",
+      "version": "14.51.36247.0"
+    },
+    "vcomp140.dll": {
+      "sha256": "95d4ce4a6802d1e18b5e0e1722cc30ea72ca7e033f83828f05c0b7b993fe7cbf",
+      "source": "Microsoft VC++ redistributable (OpenMP runtime)",
+      "version": "14.51.36247.0"
+    }
+  }
+}

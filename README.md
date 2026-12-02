@@ -88,6 +88,65 @@ Config is saved to `%APPDATA%/psw/config.json`
 | OpenAI Compatible | Local OpenAI-compatible server |
 | StepFun | API key from platform.stepfun.ai (hardcoded endpoint) |
 
+## Local engine (bundled llama.cpp)
+
+`engine/win-x64-cpu/` holds a pinned CPU build of [kapojko/llama.cpp](https://github.com/kapojko/llama.cpp)
+branch `ptq1-cpu` (base `PrismML-Eng/llama.cpp` branch `prism`, `43f31f400`). It carries the AVX2
+`PTQ1_0` ternary kernels and the opt-in AVX2 `PQ2_0` path. The binaries live in Git LFS:
+
+```powershell
+git lfs install          # once per machine
+git clone https://github.com/kapojko/psw.git
+cd psw; git lfs pull     # fetches engine/*.exe and engine/*.dll (~15 MiB)
+```
+
+Provenance, exact build flags and per-file SHA256 are in `engine/win-x64-cpu/manifest.json`. The build
+needs an **AVX2 + FMA + F16C** CPU (Haswell 2013 / Excavator 2015 or newer); there is no baseline build
+without AVX2 yet. Model files (GGUF) are **not** in this repo. The engine links the VC++ runtime, so the
+directory carries `msvcp140.dll`, `vcruntime140.dll`, `vcruntime140_1.dll` and `vcomp140.dll`; do not delete
+them, and do not rebuild with `GGML_OPENMP=OFF` (see below).
+
+`llama-server --version` prints the commit it was built from - compare it with `manifest.json` before
+trusting any measurement.
+
+### Runtime switches
+
+The engine reads these from the environment of the process that starts it, so psw must set them on the
+child process rather than depend on the user's shell:
+
+| variable | when | value |
+|---|---|---|
+| `GGML_PTQ1_FAST` | PTQ1_0 models | leave unset - the default `7` *is* the fast path |
+| `GGML_PQ2_REPACK_AVX2` | PQ2_0 models **without** spec decoding | `1` - the default is off, and off means the stock fork kernel |
+| `PQ2_SGEMM` | never in normal use | leave unset; `0` is a deliberately slow A/B arm |
+
+Serving a PQ2_0 model without `GGML_PQ2_REPACK_AVX2=1` silently costs speed: 35.5 / 19.8 instead of
+50.1 / 26.5 t/s (pp512 / tg64, 4B, Ryzen 5 6600H). With MTP on, the variable changes nothing (24.0 vs
+23.75 t/s at 4B), so do not add it to a speculative-decoding path. Never set it in a Vulkan build - there
+it regresses CPU decode. MTP is not an env var: it is the `--spec-type draft-mtp --spec-draft-n-max 2`
+argument pair, and v1 ships PTQ1_0 on CPU, so neither variable is needed on the default path.
+
+### Rebuilding the engine
+
+```powershell
+git clone https://github.com/kapojko/llama.cpp
+cd llama.cpp; git checkout 6e8cc2cea
+cmake -S . -B build-engine-cpu -DGGML_NATIVE=OFF -DGGML_VULKAN=OFF `
+      -DGGML_CUDA=OFF -DLLAMA_CURL=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF `
+      "-DCMAKE_C_FLAGS=/arch:AVX2" "-DCMAKE_CXX_FLAGS=/arch:AVX2"
+cmake --build build-engine-cpu --target llama-server --config Release -j 14
+```
+
+Copy from `build-engine-cpu/bin/Release` into `engine/win-x64-cpu/`: `llama-server.exe`,
+`llama-server-impl.dll`, `llama-common.dll`, `llama.dll`, `ggml.dll`, `ggml-base.dll`, `ggml-cpu.dll`,
+`mtmd.dll`. `mtmd.dll` is imported by `llama-server-impl.dll`; without it the exe exits with
+`0xC0000135` before printing anything. Then add the four VC++ runtime DLLs (`msvcp140.dll`,
+`vcruntime140.dll`, `vcruntime140_1.dll`, `vcomp140.dll`) so the directory is self-contained, refresh the
+hashes in `manifest.json`, and update `version_string`. Two flags are not optional for a redistributable
+binary: `GGML_NATIVE=OFF`, because with it ON MSVC picks `/arch:AVX2` or `/arch:AVX512` from the *build
+host*; and **OpenMP left on**, because `GGML_OPENMP=OFF` makes speculative decoding collapse (4B PQ2_0 +
+`draft-mtp` runs 2.8 t/s instead of ~23.7), which is why `vcomp140.dll` is vendored.
+
 ## How It Works
 
 1. Your question is combined with a system prompt optimized for PowerShell

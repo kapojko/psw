@@ -1,8 +1,10 @@
 # PLAN: local (offline) inference bundle for `psw`
 
-Status: **in progress (rev. 7 — Phase 1.1 corpus machinery DONE and tested; corpus fill in progress:
-71 tier-1 cards + 10/10 recipes verified; tier-1 scope = 382 built-in cards; overnight bulk fill
-of the remaining built-ins, then §1.2 engine integration).**
+Status: **in progress (rev. 8 — Phase 1.1 corpus machinery DONE and tested, corpus fill in progress:
+71 tier-1 cards + 10/10 recipes verified, tier-1 scope = 382 built-in cards; overnight bulk fill of the
+remaining built-ins runs in parallel with §1.2, whose engine side is DONE: pinned CPU build vendored at
+`engine/win-x64-cpu/`, llama.cpp `ptq1-cpu` @ `6e8cc2cea`, profile and runtime switches in the repo
+README).**
 Single plan of record. Measurement record: `REPORT_model_bench.md` (this repo) and
 `README_ptq1-avx2-windows.md` on the engine branch (`D:\Github\llama-prism`, branch `ptq1-cpu`).
 `TODO_local_bundle.md` is deleted — its verified facts and measurements are superseded by those two.
@@ -25,7 +27,7 @@ A skipped Phase 4 is a success, not a gap.
 |---|---|---|
 | 1 | Embedded harness: knowledge corpus (first step), local provider/engine, tools, repair loop | IN PROGRESS |
 | 2 | Validation toolchain + execution suite, built and tested inside the harness | NOT STARTED |
-| 3 | Model selection & measurements: dev candidate 4B PQ2_0-MTP, A/B arms, other ready models only if needed | NOT STARTED |
+| 3 | Model selection & measurements: dev candidate 4B PTQ1_0 (CPU-first), PQ2_0-MTP as the GPU/MTP arm, other ready models only if needed | NOT STARTED |
 | 4 | LoRA / training (conditional — only if Phase 3 finds no ready model that is both speedy and good) | NOT STARTED |
 | 5 | psw integration and bundle: engine binaries, layout, offline first-run, backend selection, UX, acceptance | NOT STARTED |
 
@@ -44,7 +46,7 @@ A skipped Phase 4 is a success, not a gap.
 | D7 | LoRA training happens on the **Xeon E5-2690V4 machine** (64 GB DDR4, RX 7800 XT 16 GB + RX 7600 XT 16 GB, HIP/ROCm installed) | Dedicated training box; validation/inference rigs stay free. Backup if RDNA3 QLoRA proves unusable: workstation RTX 3090 Ti (CUDA) or a rented cloud GPU (RTX 6000 Ada class) |
 | D8 | Engine = PrismML fork `ptq1-cpu` branch (existing decision, unchanged) | Measured: kernels worth 1.66–1.75× decode / ~4× prefill; Vulkan on Arc is 2.5–3× over patched CPU (REPORT §3–5) |
 | D9 | Harness tool set = **`search` (grep over a disk corpus) + `submit_command` (validate-on-submit)**; system prompt is fully procedural | Prefill wall: full cmdlet index ≈ 15–17k tokens vs ~300-token capped grep slices (measured: 681 cmdlets on the dev laptop). Grep leverages the model's existing coding-agent prior. Structural validation can't be skipped and saves a round-trip + double decode of the command. Small models can't calibrate confidence, so prompt rules are actions ("search each cmdlet you will use"), not judgments ("don't invent") |
-| D10 | **Dev / first candidate = Ternary-Bonsai-2-4B PQ2_0-MTP-Q8_0** (with `--spec-draft-n-max 2`) for all harness development | Tool-calling verified (D4); GPU winner with MTP (REPORT §6: +80 % decode), CPU decode leader with the opt-in AVX2 repack (REPORT §4.1). Other models are probed only in Phase 3, and only if this one's results are unsatisfactory |
+| D10 | **Dev / first candidate = Ternary-Bonsai-2-4B PTQ1_0** (plain, no spec head) for all harness development and for the v1 CPU bundle; **PQ2_0-MTP-Q8_0 stays the second arm** where a head pays (GPU, 12-core desktop) | Revised 2026-12-02 after the three-machine CPU data. PTQ1_0 wins CPU prefill by 1.6–2.1× on every machine and is equal or better on decode once MTP is measured against it on the same hardware (4B 24.2–24.6 vs 23.7–24.3, 9B 15.2 vs 13.3–13.7 t/s, REPORT §4.3): MTP on CPU is not the 2× lever the earlier single-machine reading suggested. PQ2_0 also costs 33 % more bytes at 4B, adds a runtime env var, and has no quality A/B against PTQ1_0. PQ2_0-MTP keeps the GPU arm (+80 % decode on the Arc, REPORT §6) and remains the model the tool-calling check was verified on (D4), so Phase 3 re-runs that check on 4B PTQ1_0 first |
 | D11 | **PowerShell 7 only — the 5.1 compatibility requirement is dropped** (decided during Phase 1.1 corpus authoring) | The 5.1 rule is an extra constraint on a 4B model that addresses none of the observed failure classes (REPORT §8: invented identifiers, inverted comparisons, mangled syntax — never version leaks); even frontier models leak version-specific flags. Win11 24H2's backported 5.1 (has `-Hidden`/`-Depth` on `Get-ChildItem`) makes a 5.1 verdict machine-ambiguous. One engine (`pwsh.exe`) simplifies validator, corpus authoring and the system prompt. Local mode probes `$PSVersionTable` at startup and requires PS7 with an install hint (`winget install Microsoft.PowerShell`); "PowerShell 7 only" annotations in corpus descriptions stay as informational grep hits. Flagged deviation from the original both-engines scope |
 
 ## Targets (definition of done for the model question)
@@ -186,6 +188,16 @@ passes until clean. Full utility docs + probe results: `util/corpus/README.md`.
   explicit offload command (e.g. `psw --local-stop`). Plus: single-instance lock, port selection /
   conflict handling, health check + crash restart, cold-start load time measured into the latency
   envelope. This honors the "no daemons beyond what the tool itself starts" goal.
+- **Engine delivery for dev (decided, done 2026-12-02):** a pinned CPU build is vendored in-repo at
+  `engine/win-x64-cpu/` via Git LFS — `kapojko/llama.cpp` `ptq1-cpu` @ `6e8cc2cea`, base
+  `PrismML-Eng/llama.cpp` `prism` @ `43f31f400`, built with `GGML_NATIVE=OFF`, explicit `/arch:AVX2`,
+  OpenMP left On, `--target llama-server`; 8 llama.cpp files + 4 VC++ runtime DLLs (`vcomp140`
+  included), ~15.5 MiB, SHA256 and flags in `manifest.json`. OpenMP is deliberately on: with it off,
+  speculative decoding collapses (4B PQ2_0 + `draft-mtp` runs 2.8 t/s instead of ~23.7), and dropping
+  the `vcomp140.dll` dependency is not worth that. The binaries are in the repo so every rig runs the same engine
+  with zero setup; the reproduce recipe and the runtime switches (notably `GGML_PQ2_REPACK_AVX2=1` for
+  PQ2_0 models without spec decoding, which psw must set on the child process) are in the repo README. A Vulkan profile is
+  added in Phase 3; Phase 5 turns the hand-copied set into a build script + a dist artifact.
 - Provider plugs into the existing LLM seam: `internal/llm/client.go` +
   `internal/llm/openai-compatible.go` — a local OpenAI-compatible provider. **Named code changes,
   not "no new protocol":** the current `Client.ChatCompletion(ctx, model, []Message) (string, error)`
@@ -385,17 +397,24 @@ human-review verdicts on all mechanically-decidable rows, with zero human input.
 
 ## Phase 3 — Model selection & measurements (the decision point)
 
-The dev candidate throughout Phases 1–2 is **4B PQ2_0-MTP** (D10). This phase decides whether it
-(or another ready model) ships, or whether Phase 4 (training) is needed at all.
+The dev candidate throughout Phases 1–2 is **4B PTQ1_0** (D10, revised): it is the CPU-first v1 format, and
+PQ2_0-MTP is carried as the second arm for the GPU and desktop paths. This phase decides whether one of
+them (or another ready model) ships, or whether Phase 4 (training) is needed at all.
 
 ### 3.1 Baselines and format choice (no training)
 
-- Dev candidate 4B PQ2_0-MTP on the full suite, paired bare/harness — the reference number.
+- Dev candidate 4B PTQ1_0 on the full suite, paired bare/harness — the reference number. Re-run the
+  tool-calling sanity check (`util/toolcheck.ps1`) on it first: D4 was verified on 4B PQ2_0-MTP, and the
+  head is not what makes tool calls work, but the check is cheap and it is the one unverified step.
+- 4B PQ2_0-MTP on the same suite: the arm to beat on latency, and the only one with a spec head;
 - 4B PTQ1_0 vs 4B Q8_0/BF16 on the full suite → quantization gap at 4B;
 - 9B PTQ1_0 and 9B PQ2_0-MTP on the full suite → the untrained ceiling;
-- **CPU MTP on the laptop** (REPORT §11.1): `--spec-type draft-mtp --spec-draft-n-max 2` against the
-  PQ2_0 rows — the deciding measurement for PQ2_0-MTP vs PTQ1_0 on CPU-only machines (REPORT §10).
-  Ship `--spec-draft-n-max 2` as the default wherever MTP exists (fork default 3 costs 30–45 % of the gain);
+- **CPU MTP, three machines** (REPORT §4.3): +16…20 % (4B) and +7…10 % (9B) on the Ryzen 5 6600H, against
+  the 5900X session's +23 %/+57 % (single session, not reproduced). Measured head-to-head on the 6600H in
+  one session, MTP does not beat plain PTQ1_0 decode (4B 23.7–24.3 vs 24.2–24.6, 9B 13.3–13.7 vs 15.2),
+  and the opt-in repack adds nothing on top of MTP. This is why D10 moved to PTQ1_0.
+  Still ship `--spec-draft-n-max 2` as the default wherever MTP exists (fork default 3 costs 30–45 % of
+  the gain);
 - every artifact evaluated **paired bare/harness**; trained artifacts (Phase 4) are judged on harness
   mode (bare optionally, to see raw capability gain);
 - correctness spot-checks on the edge laptop (CPU-only) — acceptance there is correctness only,
@@ -507,6 +526,8 @@ the frozen instance-disjoint eval is what catches overfitting to the training fa
 - [ ] Engine binaries: reproducible build scripts for `kapojko/llama.cpp` `ptq1-cpu` (pinned SHA):
       CPU (AVX2+VNNI tier; AVX-512 tier optional) and Vulkan; `llama-server` is the shipped binary.
       Build recipe and MSVC traps: REPORT §3.4 and the engine-branch `README_ptq1-avx2-windows.md`.
+      Starting point is the dev profile already vendored at `engine/win-x64-cpu/` (flag set, 8-file
+      runtime list, SHA256 manifest); the shipped bundle must not depend on a hand-copied directory.
       Smoke-test the Vulkan build on a non-Arc GPU machine and the CPU build on a GPU-less machine
       (PTQ1_0 Vulkan on non-Arc GPUs is unmeasured until this smoke).
 - [ ] License hygiene: MIT (llama.cpp/ggml, openset patches) NOTICE bundle; Apache-2.0 for weights;
@@ -517,8 +538,9 @@ the frozen instance-disjoint eval is what catches overfitting to the training fa
 - [ ] First-run: build the knowledge corpus; no network calls anywhere (`psw` local mode works
       with networking disabled — test it).
 - [ ] Runtime backend selection: Vulkan when a usable GPU is present, CPU otherwise, with explicit
-      fallback on Vulkan failure; `GGML_PQ2_REPACK_AVX2=1` on CPU-only PQ2_0 runs (CPU-only builds
-      only — it regresses decode in Vulkan builds, REPORT §3.2); MTP `n-max 2` where a head exists.
+      fallback on Vulkan failure; `GGML_PQ2_REPACK_AVX2=1` on CPU-only PQ2_0 runs **without spec decoding**
+      (it regresses decode in Vulkan builds, REPORT §3.2, and adds nothing on top of MTP); MTP `n-max 2`
+      where a head exists. v1 ships PTQ1_0 on CPU, so the env var is not needed for the default path.
 - [ ] CLI UX for long waits: progress feedback while the harness thinks/repairs (10–40 s is possible);
       the local model must also serve psw's general-question mode (`questionSystemPrompt`), not only
       command generation.
