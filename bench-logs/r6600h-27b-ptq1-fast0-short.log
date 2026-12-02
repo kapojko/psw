@@ -1,0 +1,11 @@
+[2026-12-02 22:18:55] arm=27b-ptq1-fast0-short
+binary: D:\Github\llama-prism\build-ptq1\bin\Release\llama-bench.exe
+argv:   -m D:\Models\prism-ml--Ternary-Bonsai-2.5-27B-GGUF\Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf -p 128 -n 32 -r 1 -t 12 -ngl 0 -fa on -o md
+env:    GGML_PTQ1_FAST=0
+
+| model                          |       size |     params | backend    | threads |  fa |            test |                  t/s |
+| ------------------------------ | ---------: | ---------: | ---------- | ------: | --: | --------------: | -------------------: |
+| qwen35 27B PTQ1_0 - 1.75 bpw ternary (group 128) |   5.79 GiB |    27.32 B | CPU        |      12 |   1 |           pp128 |          3.96 ± 0.00 |
+| qwen35 27B PTQ1_0 - 1.75 bpw ternary (group 128) |   5.79 GiB |    27.32 B | CPU        |      12 |   1 |            tg32 |          3.19 ± 0.00 |
+
+build: 1afe22b9f (12268)

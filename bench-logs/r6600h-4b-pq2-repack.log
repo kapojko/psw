@@ -1,0 +1,11 @@
+[2026-12-02 22:21:57] arm=4b-pq2-repack
+binary: D:\Github\llama-prism\build-ptq1\bin\Release\llama-bench.exe
+argv:   -m D:\Models\prism-ml--Ternary-Bonsai-2-4B-gguf\Ternary-Bonsai-2-4B-PQ2_0-MTP-Q8_0.gguf -p 512 -n 64 -r 3 -t 12 -ngl 0 -fa on -o md
+env:    GGML_PQ2_REPACK_AVX2=1
+
+| model                          |       size |     params | backend    | threads |  fa |            test |                  t/s |
+| ------------------------------ | ---------: | ---------: | ---------- | ------: | --: | --------------: | -------------------: |
+| qwen35 4B PQ2_0 - 2.13 bpw (group 128) |   1.18 GiB |     4.33 B | CPU        |      12 |   1 |           pp512 |         50.10 ± 0.18 |
+| qwen35 4B PQ2_0 - 2.13 bpw (group 128) |   1.18 GiB |     4.33 B | CPU        |      12 |   1 |            tg64 |         26.49 ± 0.07 |
+
+build: 1afe22b9f (12268)

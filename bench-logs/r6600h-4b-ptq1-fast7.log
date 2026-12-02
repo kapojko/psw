@@ -1,0 +1,11 @@
+[2026-12-02 22:10:08] arm=4b-ptq1-fast7
+binary: D:\Github\llama-prism\build-ptq1\bin\Release\llama-bench.exe
+argv:   -m D:\Models\prism-ml--Ternary-Bonsai-2-4B-gguf\Ternary-Bonsai-2-4B-PTQ1_0.gguf -t 12 -p 512 -n 64 -r 3 -ngl 0 -fa on -o md
+env:    GGML_PTQ1_FAST=7
+
+| model                          |       size |     params | backend    | threads |  fa |            test |                  t/s |
+| ------------------------------ | ---------: | ---------: | ---------- | ------: | --: | --------------: | -------------------: |
+| qwen35 4B PTQ1_0 - 1.75 bpw ternary (group 128) | 895.04 MiB |     4.21 B | CPU        |      12 |   1 |           pp512 |         81.10 ± 0.10 |
+| qwen35 4B PTQ1_0 - 1.75 bpw ternary (group 128) | 895.04 MiB |     4.21 B | CPU        |      12 |   1 |            tg64 |         23.90 ± 0.11 |
+
+build: 1afe22b9f (12268)

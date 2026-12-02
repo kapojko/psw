@@ -1,11 +1,11 @@
 # REPORT: local model bench — CPU vs Arc A550M, ternary PTQ1_0 / PQ2_0, Q4_K_M, MTP/DFlash
 
 Answers two questions: what the ternary formats actually cost per backend, and which model/format the psw
-bundle should ship. Measured on two machines (a 12-core Intel laptop with an Arc A550M, and a Ryzen 9
-5900X workstation), with every number attributed to a machine, a binary, an env configuration and a
-session. Derived quantities (GFLOP/s, effective bandwidth, GPU/CPU scaling) are computed from the tables
-in this document only, so the document is self-consistent: there are no numbers here that were superseded
-by a later run.
+bundle should ship. Measured on three machines (a 12-core Intel laptop with an Arc A550M, a Ryzen 9
+5900X workstation, and a 6-core Ryzen 5 6600H laptop), with every number attributed to a machine, a
+binary, an env configuration and a session. Derived quantities (GFLOP/s, effective bandwidth, GPU/CPU
+scaling) are computed from the tables in this document only, so the document is self-consistent: there
+are no numbers here that were superseded by a later run.
 
 ---
 
@@ -13,29 +13,33 @@ by a later run.
 
 ### 1.1 Machines
 
-| item | dev laptop | workstation |
-|---|---|---|
-| CPU | 12th Gen Intel Core i7-12700H, 14C/20T (6 P-core + 8 E-core), **AVX2 + AVX-VNNI, no AVX-512** | Ryzen 9 5900X, 12C/24T (Zen 3, 2 CCD), **AVX2, no AVX-512, no VNNI** |
-| RAM | 24 GB = **8 GB @4800 + 16 GB @5600** (both at 4800, flex mode: 16 GB dual-channel + 8 GB single) | matched DDR4 dual-channel |
-| GPU | Intel Arc A550M (Vulkan1): `rebar 1`, `int dot 1`, `matrix cores none` (Xe1/DG2, no DPAS); iGPU Iris Xe (Vulkan0, UMA) detected, unused | none used |
-| OS | Windows 11 10.0.26300 | Windows 11 |
-| toolchain | MSVC 19.41.34120.0, Vulkan SDK 1.4.3570, CMake 3.28.1 | MSVC 19.44 |
-| CPU threads | `-t 6` (P-cores only), pinned to one thread per P-core from 2026-12-01: `-C 0x555 --cpu-strict 1` | `-t 12` |
+| item | dev laptop | workstation | second laptop |
+|---|---|---|---|
+| CPU | 12th Gen Intel Core i7-12700H, 14C/20T (6 P-core + 8 E-core), **AVX2 + AVX-VNNI, no AVX-512** | Ryzen 9 5900X, 12C/24T (Zen 3, 2 CCD), **AVX2, no AVX-512, no VNNI** | Ryzen 5 6600H, 6C/12T (Zen 3+, Rembrandt), **AVX2, no AVX-512, no VNNI** |
+| RAM | 24 GB = **8 GB @4800 + 16 GB @5600** (both at 4800, flex mode: 16 GB dual-channel + 8 GB single) | matched DDR4 dual-channel | 32 GB = **2 x 16 GB DDR5-4800**, matched dual-channel |
+| GPU | Intel Arc A550M (Vulkan1): `rebar 1`, `int dot 1`, `matrix cores none` (Xe1/DG2, no DPAS); iGPU Iris Xe (Vulkan0, UMA) detected, unused | none used | Radeon 660M iGPU (unused, no Vulkan build on that machine) |
+| OS | Windows 11 10.0.26300 | Windows 11 | Windows 11 10.0.26300 |
+| toolchain | MSVC 19.41.34120.0, Vulkan SDK 1.4.3570, CMake 3.28.1 | MSVC 19.44 | MSVC 19.37.32822.0, CMake 3.28.1 |
+| CPU threads | `-t 6` (P-cores only), pinned to one thread per P-core from 2026-12-01: `-C 0x555 --cpu-strict 1` | `-t 12` | `-t 12` (6 physical cores, SMT helps; `-t 6` costs 30 % prefill / 11 % decode) |
 
-The laptop is the reference machine: it is the only one with a GPU, and the only one with
-both the stock and the patched CPU kernels measured back to back.
+The dev laptop is the reference machine: it is the only one with a GPU, and the only one with
+both the stock and the patched CPU kernels measured back to back. The second laptop is the only machine
+with matched memory in both channels (2 x 16 GB DDR5-4800), so its within-machine CPU numbers are the
+most trustworthy; it is CPU-only, so it contributes nothing to §5 or §6.
 
 ### 1.2 Binaries
 
 | arm | binary | what it is |
 |---|---|---|
-| CPU | `D:\Github\llama-prism\build-ptq1\bin\Release` | branch `ptq1-cpu` @ `1afe22b9f`, `-DGGML_VULKAN=OFF`, `-DLLAMA_CURL=OFF`, `-DLLAMA_BUILD_TESTS=OFF`, `CMAKE_C_FLAGS=/arch:AVX2 /D__FMA__ /D__F16C__ /DPTQ1A_FORCE_MADD`, `CMAKE_CXX_FLAGS=/arch:AVX2`; `GGML_NATIVE=ON`, `GGML_OPENMP=ON`, `BUILD_SHARED_LIBS=ON`, `GGML_CPU_ALL_VARIANTS=OFF`, `GGML_BACKEND_DL=OFF` |
-| GPU | `D:\Github\llama-prism\build-ptq1-vk\bin\Release` | same source and flags, `-DGGML_VULKAN=ON` |
+| CPU | `D:\Github\llama-prism\build-ptq1\bin\Release` | branch `ptq1-cpu` @ `1afe22b9f`, `-DGGML_VULKAN=OFF`, `-DGGML_CUDA=OFF`, `-DLLAMA_CURL=OFF`, `-DLLAMA_BUILD_TESTS=OFF`, `CMAKE_C_FLAGS=/arch:AVX2 /D__FMA__ /D__F16C__ /DPTQ1A_FORCE_MADD`, `CMAKE_CXX_FLAGS=/arch:AVX2`; `GGML_NATIVE=ON`, `GGML_OPENMP=ON`, `BUILD_SHARED_LIBS=ON`, `GGML_CPU_ALL_VARIANTS=OFF`, `GGML_BACKEND_DL=OFF` |
+| GPU | `D:\Github\llama-prism\build-ptq1-vk\bin\Release` | same source and flags, `-DGGML_VULKAN=ON` (dev laptop only) |
+
+The same source and the same CPU-arm flags were built on all three machines: MSVC 19.41 on the dev
+laptop, MSVC 19.44 on the workstation, MSVC 19.37 on the second laptop.
 
 `1afe22b9f` = fork base `43f31f400` (`PrismML-Eng/llama.cpp`, `prism`) + `36b99d75b` (PTQ1_0 AVX2 kernels
 ported from openset-llm) + `3e6e85f6f` (two hooks in `ggml-cpu.c`) + `7a0be8774` (docs) + `5220ee6de`
-(opt-in AVX2 PQ2_0 repack/gemv) + `670bae6cd`,`1afe22b9f` (docs). The same branch was built on the
-workstation with MSVC 19.44.
+(opt-in AVX2 PQ2_0 repack/gemv) + `670bae6cd`,`1afe22b9f` (docs).
 
 **Rule that came out of the cross-machine check, and that every CPU number below obeys:** a CPU
 measurement must come from a **Vulkan-OFF build**. In a Vulkan-enabled binary, `-ngl 0` alone does not
@@ -47,7 +51,7 @@ switch that turns that off if a Vulkan binary must be used.
 
 ```
 llama-bench  -m <model>  -p 512 -n 64  -r 3  -fa on  -o md
-CPU arm:  -ngl 0   -t 6 -C 0x555 --cpu-strict 1        (workstation: -t 12, no mask)
+CPU arm:  -ngl 0   -t 6 -C 0x555 --cpu-strict 1        (workstation and second laptop: -t 12, no mask)
 GPU arm:  -ngl 99 -dev Vulkan1 -t 6                    (build-ptq1-vk)
 ```
 
@@ -66,11 +70,18 @@ Measurement limits, measured rather than assumed:
   numbers in §4.1 are pinned; 9B and larger are stable either way (9B: 43.77 vs 44.70 across sessions).
 - Every number is a **single session** value; nothing was repeated on a different day except where two
   rows are shown.
-- The laptop's memory is asymmetric (§1.1), so it is a fine platform for *within-machine* deltas and a
-  bad one for comparing absolute decode t/s against the workstation.
+- The dev laptop's memory is asymmetric (§1.1), so it is a fine platform for *within-machine* deltas and
+  a bad one for comparing absolute decode t/s against the other two.
+- The second laptop's numbers (§4.3) are single session, `-r 3`, on matched DDR5 and with nothing else
+  running. Both laptops have 6 physical cores, and their arms land within ~10 % of each other, except
+  the 9B PQ2_0 prefill rows, which are 21–25 % lower on the second laptop. That is the first
+  cross-machine check of the laptop CPU rows.
 - The workstation numbers are single-session, single-run (`-r 2`), and its absolute values are **not**
   self-consistent across that session's own runs (§4.2); only within-session ratios are used. It has
   no GPU, so nothing in §5 depends on it.
+- The workstation note that prefill parallelism ignores `-t` (async graph execution, §7) does **not**
+  reproduce on the second laptop: there `-t` moves prefill and decode alike (4B fast arm, `pp512`
+  62.19 at `-t 6` vs 81.10 at `-t 12`). Treat it as an observation about that one build and machine.
 - No CPU number in this document was taken from a Vulkan-enabled binary.
 
 ---
@@ -136,16 +147,23 @@ contiguous elements and is shared by up to 8 tokens), quantizes activations with
 into a planar layout, and dots with `vpmaddubsw` / `vpdpbusd`. Deliberately absent: the AVX-512/VBMI
 kernels, the attention kernel, the MTP draft-layer kernel.
 
-Laptop, same build, same session, `FAST=0` → `FAST=7` (fork's own `vec_dot` → openset kernel):
+`FAST=0` → `FAST=7` (fork's own `vec_dot` → openset kernel), pp512 / tg64:
 
-| model | `FAST=0` pp / tg | `FAST=7` pp / tg | delta |
-|---|---|---|---|
-| 4B | 21.41 / 14.72 | 83.3 (80.4–86.2) / 23.4 | **4.03× / 1.59×** |
-| 9B | 11.30 / 8.08 | 43.77 / 14.15 | **3.87× / 1.75×** |
+| machine | model | `FAST=0` | `FAST=7` | delta |
+|---|---|---|---|---|
+| dev laptop (i7-12700H) | 4B | 21.41 / 14.72 | 83.3 (80.4–86.2) / 23.4 | **4.03× / 1.59×** |
+| dev laptop (i7-12700H) | 9B | 11.30 / 8.08 | 43.77 / 14.15 | **3.87× / 1.75×** |
+| second laptop (R5 6600H) | 4B | 26.43 / 15.84 | 81.10 / 23.90 | **3.07× / 1.51×** |
+| second laptop (R5 6600H) | 9B | 13.75 / 9.52 | 43.35 / 15.03 | **3.15× / 1.58×** |
+| second laptop (R5 6600H) | 27B ¹ | 3.96 / 3.19 | 13.36 / 5.08 | **3.37× / 1.59×** |
 
-Costs: the repack runs on first use per process — ~1 s (4B), ~2 s (9B), 20–40 s (27B) — with ~2× peak
-RAM while it runs. On Linux the source pages are then `madvise(MADV_DONTNEED)`-ed; on Windows they are
-not.
+¹ short protocol on both arms (`-p 128 -n 32 -r 1`); the full-protocol fast arm on that machine is
+12.48 / 4.99.
+
+Costs: the repack runs on first use per process — ~1 s (4B), ~2 s (9B), 20–40 s (27B) on the dev laptop;
+0.65 s / 1.2 s / 3.5 s on the second laptop (measured as the `FAST=7` minus `FAST=0` wall clock of
+`-p 1 -n 1 -r 1`) — with ~2× peak RAM while it runs. On Linux the source pages are then
+`madvise(MADV_DONTNEED)`-ed; on Windows they are not.
 
 ### 3.2 PQ2_0 — fork AVX2 kernels, plus the opt-in repack (`GGML_PQ2_REPACK_AVX2=1`)
 
@@ -154,14 +172,18 @@ GEMM (`tinyBLAS_PQ2K_AVX` / `tinyBLAS_PQ2_AVX` in `ggml/src/ggml-cpu/llamafile/s
 a repacked 4×8 GEMM/gemv, but that one is gated on **AVX-512 + VNNI** — no AVX2 machine reaches it
 unless the branch's opt-in port (`5220ee6de`) is switched on.
 
-Laptop, CPU build, pinned, one session:
+Laptop-class CPUs, CPU build, one session each:
 
-| model | stock | `PQ2_SGEMM=0` | `--repack 0` | `GGML_PQ2_REPACK_AVX2=1` |
-|---|---|---|---|---|
-| 4B pp512 | 36.27 ± 0.09 | 30.99 (−15 %) | 36.34 (0 %) | **51.37 (+42 %)** |
-| 4B tg64 | 19.52 ± 0.30 | 19.53 (0 %) | 19.81 (+1 %) | **24.05 (+23 %)** |
-| 9B pp512 | 19.45 ± 0.03 | 16.75 (−14 %) | — | **27.70 (+42 %)** |
-| 9B tg64 | 11.65 ± 0.16 | 11.80 (+1 %) | — | **14.54 (+25 %)** |
+| machine | model | stock | `PQ2_SGEMM=0` | `--repack 0` | `GGML_PQ2_REPACK_AVX2=1` |
+|---|---|---|---|---|---|
+| dev laptop | 4B pp512 | 36.27 ± 0.09 | 30.99 (−15 %) | 36.34 (0 %) | **51.37 (+42 %)** |
+| dev laptop | 4B tg64 | 19.52 ± 0.30 | 19.53 (0 %) | 19.81 (+1 %) | **24.05 (+23 %)** |
+| dev laptop | 9B pp512 | 19.45 ± 0.03 | 16.75 (−14 %) | — | **27.70 (+42 %)** |
+| dev laptop | 9B tg64 | 11.65 ± 0.16 | 11.80 (+1 %) | — | **14.54 (+25 %)** |
+| second laptop | 4B pp512 | 35.47 ± 0.62 | — | — | **50.10 (+41 %)** |
+| second laptop | 4B tg64 | 19.84 ± 0.24 | — | — | **26.49 (+33 %)** |
+| second laptop | 9B pp512 | 15.46 ± 0.01 | — | — | **20.68 (+34 %)** |
+| second laptop | 9B tg64 | 13.07 ± 0.45 | — | — | **15.88 (+21 %)** |
 
 Reading: the fork's tiled GEMM is engaged and worth 15 % of prefill; the weights do not go through a
 `CPU_REPACK` buffer (`--repack 0` is a no-op); the opt-in AVX2 path adds a 4×8 repack GEMM (that is the
@@ -187,8 +209,9 @@ Runtime switches:
 | `GGML_PQ2_REPACK_AVX2=1` | opt-in AVX2 PQ2_0 repack GEMM + m=1 gemv; **CPU-only builds** |
 
 **Fastest PQ2_0 command on this CPU** (numbers from §4.1): `GGML_PQ2_REPACK_AVX2=1` with `PQ2_SGEMM` left
-unset → 51.37 pp / 24.05 tg (4B), 27.70 / 14.54 (9B). `PQ2_SGEMM=0` is the opposite arm — it exists to
-measure how much the fork's own tiled GEMM is worth.
+unset → 51.37 pp / 24.05 tg (4B), 27.70 / 14.54 (9B); on the second laptop 50.10 / 26.49 and
+20.68 / 15.88 (§4.3). `PQ2_SGEMM=0` is the opposite arm — it exists to measure how much the fork's own
+tiled GEMM is worth.
 
 ```powershell
 $env:GGML_PQ2_REPACK_AVX2 = '1'   # opt-in AVX2 repack GEMM (prefill) + m=1 gemv (decode)
@@ -206,7 +229,7 @@ PQ2_0 fork kernels are AVX2; its 4×8 repack is AVX-512-VNNI unless the opt-in A
 |---|---|---|---|---|---|---|---|
 | dev laptop | i7-12700H | Alder Lake-P | ✓ | ✓ | ✓ | fused off | ✓ |
 | workstation | Ryzen 9 5900X | Zen 3 | ✓ | ✓ | ✗ | ✗ | ✓ |
-| second laptop | Ryzen 5 6600H | Zen 3+ (Rembrandt) | ✓ | ✓ | ✗ | ✗ | ✓ |
+| second laptop | Ryzen 5 6600H | Zen 3+ (Rembrandt) | ✓ | ✓ | ✗ | ✗ | ✓ (measured, §4.3) |
 | edge laptop | Ryzen 3 3200U | Zen+ (Picasso) | ✓ | ✓ | ✗ | ✗ | ✓ (2C/4T at 15 W: expect ~4–6× less prefill) |
 | training box | Xeon E5-2690 v4 | Broadwell-EP | ✓ | ✓ | ✗ | ✓ | ✓ (AVX-512 buys nothing for PTQ1_0) |
 
@@ -221,7 +244,7 @@ git clone https://github.com/kapojko/llama.cpp D:\Github\llama-prism
 cd D:\Github\llama-prism
 git checkout ptq1-cpu            # 1afe22b9f
 
-# CPU arm (§4.1, §4.2) — the only build allowed to produce CPU numbers
+# CPU arm (§4.1, §4.2, §4.3) — the only build allowed to produce CPU numbers
 cmake -S D:\Github\llama-prism -B D:\Github\llama-prism\build-ptq1 `
       -DGGML_VULKAN=OFF -DLLAMA_CURL=OFF -DLLAMA_BUILD_TESTS=OFF `
       "-DCMAKE_C_FLAGS=/arch:AVX2 /D__FMA__ /D__F16C__ /DPTQ1A_FORCE_MADD" `
@@ -281,8 +304,8 @@ Sanity checks:
 ¹ Nemotron's size/speed is dominated by a 3.49 B `Q8_0` per-layer-embedding table that is *not* read per
 token; treat it as "7.5 B of file, ~4 B of active work".
 
-The 27B row was not re-run: 20–40 s of repack per process start, and it is outside the question this
-report answers.
+The 27B row was not re-run on the dev laptop: 20–40 s of repack per process start, and it is outside
+the question this report answers. It was run on the second laptop (§4.3), where the repack costs 3.5 s.
 
 ### 4.2 Workstation (Ryzen 9 5900X), `-t 12`, Vulkan-OFF build — indicative only
 
@@ -316,13 +339,55 @@ and the CPU MTP numbers below). Session A's absolutes are retained for the recor
 conclude anything.
 
 CPU MTP, same machine, session B, `llama-cli` 128 tokens, `--spec-type draft-mtp --spec-draft-n-max 2`:
-9B 14.4 → **22.6 t/s** (+57 %), 4B 22.7 → **27.9 t/s** (+23 %). This is the only CPU speculative-decoding
-measurement in existence for these models; it has not been reproduced on the laptop.
+9B 14.4 → **22.6 t/s** (+57 %), 4B 22.7 → **27.9 t/s** (+23 %). Reproduced on the second laptop at a much
+smaller size of gain (§4.3).
 
-### 4.3 What the CPU numbers say
+### 4.3 Second laptop (Ryzen 5 6600H), `-t 12`, Vulkan-OFF build
+
+One session, 2026-12-02, `-r 3`, matched DDR5-4800, nothing else running. Same build and flags as §4.1
+(MSVC 19.37).
+
+| model | quant / arm | pp512 | tg64 |
+|---|---|---|---|
+| Bonsai-2-4B | PTQ1_0, `FAST=0` | 26.43 ± 0.08 | 15.84 ± 0.06 |
+| Bonsai-2-4B | PTQ1_0, `FAST=7` | 81.10 ± 0.10 | 23.90 ± 0.11 |
+| Bonsai-2-4B PQ2_0-MTP | stock | 35.47 ± 0.62 | 19.84 ± 0.24 |
+| Bonsai-2-4B PQ2_0-MTP | `+PQ2_REPACK_AVX2` | **50.10 ± 0.18** | **26.49 ± 0.07** |
+| Bonsai-2-9B | PTQ1_0, `FAST=0` | 13.75 ± 0.17 | 9.52 ± 0.19 |
+| Bonsai-2-9B | PTQ1_0, `FAST=7` | 43.35 ± 0.10 | 15.03 ± 0.07 |
+| Bonsai-2-9B PQ2_0-MTP | stock | 15.46 ± 0.01 | 13.07 ± 0.45 |
+| Bonsai-2-9B PQ2_0-MTP | `+PQ2_REPACK_AVX2` | **20.68 ± 0.11** | **15.88 ± 0.03** |
+| Bonsai-2.5-27B | PTQ1_0-mtp, `FAST=7` | 12.48 ± 0.13 | 4.99 ± 0.11 |
+| Bonsai-2.5-27B | PTQ1_0-mtp, `FAST=0` ¹ | 3.96 | 3.19 |
+
+¹ short protocol, `-p 128 -n 32 -r 1`. At that protocol the fast arm is 13.36 / 5.08, so the ratios are
+3.37× prefill and 1.59× decode.
+
+What the second machine adds:
+
+- **Threads work differently.** `-t 12` is right here: the 4B fast arm at `-t 6` is 62.19 ± 0.98 /
+  21.50 ± 0.15, i.e. 23 % less prefill and 10 % less decode. The workstation note that prefill ignores
+  `-t` does not reproduce.
+- **The PTQ1_0 result is a kernel effect, not a machine effect.** The fork's own kernel is *faster* here
+  than on the dev laptop (26.43 vs 21.41 at 4B, 13.75 vs 11.30 at 9B), yet the openset kernel lands in
+  the same place (81.10 vs 83.3, 43.35 vs 43.77). Both laptops have 6 physical cores; the delta between
+  them is memory layout, not core count.
+- **The opt-in PQ2_0 path reproduces within a few points:** +41 % prefill at 4B (vs +42 %), +34 %/21 % at
+  9B (vs +42 %/+25 %). Decode gains are larger here (33 % at 4B) than on the 5900X (2 %), so decode on
+  this CPU is not yet at the bandwidth wall the way it is on the 5900X.
+- **CPU MTP, same method as §4.2** (`llama-cli`, 128 tokens, `--temp 0`, two runs per arm): 4B 17.9 /
+  18.4 → 20.7 / **22.1 t/s** (+16…20 %), 9B 11.7 / 12.3 → 12.5 / **13.5 t/s** (+7…10 %). That is far
+  below the 5900X's +23 %/+57 %, and it does not flip the format choice: with MTP, PQ2_0 still trails
+  PTQ1_0 here (22.1 vs 23.90 at 4B, 13.5 vs 15.03 at 9B).
+- **Repack cost** (`FAST=7` minus `FAST=0` wall clock of `-p 1 -n 1 -r 1`): 0.65 s (4B), 1.2 s (9B),
+  3.5 s (27B). The 20–40 s figure recorded for the 27B on the dev laptop was not reproduced.
+
+### 4.4 What the CPU numbers say
 
 - **The PTQ1_0 kernels are the biggest single CPU win available, and they are real:** 4.0×/1.6× (4B),
-  3.9×/1.8× (9B) over the fork's own kernel, measured in one session on one build.
+  3.9×/1.8× (9B) over the fork's own kernel on the dev laptop, and 3.1×/1.5× (4B), 3.2×/1.6× (9B),
+  3.4×/1.6× (27B) on the second laptop. The ratio differs because the *stock* kernel differs (the second
+  laptop's stock path is ~22 % faster); the openset kernel itself lands within 3 % on both machines.
 - **PQ2_0 is not "stuck on a slow path".** Stock PQ2_0 reaches 314 GFLOP/s (4B) and 358 (9B) prefill,
   and the fork's tiled GEMM accounts for 15 % of that. It is slower than PTQ1_0 because PTQ1_0's
   openset kernel is 4× better than PTQ1_0's own stock path — a comparison of two different kernels, not
@@ -330,7 +395,9 @@ measurement in existence for these models; it has not been reproduced on the lap
 - **The opt-in AVX2 PQ2_0 path closes most of the gap at 4B:** 51.37 pp / 24.05 tg vs PTQ1_0's
   83.3 / 23.4 — still 1.6× behind on prefill, but *ahead* on decode at 1.2× the bytes, with an MTP head.
 - Formats at equal size therefore no longer decide the CPU question; whether CPU MTP delivers its
-  +23…+57 % does (§4.2 is the only evidence that it does, and it is single-session).
+  +23…+57 % does (§4.2 and §4.3 are the only evidence that it does, and both are single-session).
+  On the second laptop the answer is "not enough" (§4.3); on the 5900X it is "yes". The dev laptop has
+  no CPU MTP measurement at all.
 
 ---
 
@@ -637,16 +704,23 @@ So the *format* decision is now backend- and harness-shaped rather than one-form
 - **CPU-only bundle, no spec:** PTQ1_0 remains the right choice — it is 1.6–2.3× the prefill of anything
   else at the same size.
 - **CPU-only bundle with working MTP:** PQ2_0 + `GGML_PQ2_REPACK_AVX2=1` is the candidate — it gives up
-  1.6× prefill and gains a head whose CPU gain (+23…+57 %, §4.2) has only been measured on one machine.
-  This is the one open measurement that can change the shipped format.
+  1.6× prefill and gains a head whose CPU gain is +23…+57 % on the 5900X (§4.2) but only +7…+20 % on the
+  second laptop (§4.3). On the second laptop that is not enough to pass PTQ1_0 on decode (22.1 vs
+  23.90 at 4B, 13.5 vs 15.03 at 9B), so the format still flips only on the machine where MTP is cheap
+  relative to the base decode. The open question is which behaviour is representative, not whether MTP
+  works at all.
+- **CPU-only bundle on the Ryzen 9 5900X:** with MTP that machine reaches 27.9 t/s (4B) and 22.6 (9B),
+  against 25.2 and 16.5 for PTQ1_0 in §4.2. Indicative only: the PTQ1_0 rows and the MTP rows come from
+  different sessions there, and only the ratios in that section are trusted.
 - **GPU bundle:** PQ2_0-MTP wins outright (§6).
 
 ---
 
 ## 11. Open items
 
-1. **CPU MTP on the laptop** — the deciding measurement for §10. Needs
-   `--spec-type draft-mtp --spec-draft-n-max 2` against the §4.1 PQ2_0 rows.
+1. ~~**CPU MTP on the laptop**~~ — done on the second laptop (§4.3): MTP works and gains +16…20 % (4B),
+   +7…10 % (9B), which does not flip §10 toward PQ2_0 there. Still missing: an explanation for the gap
+   against the 5900X's +23 %/+57 %, and a laptop-class machine where MTP does flip the choice.
 2. **A batched PTQ1_0 GEMM** — Vulkan `mul_mm` for PTQ1_0, and a CPU K-tiled multi-token path. Worth
    ~0.3 s per request today, 1.5–4.4 s per request once Phase 2 lengthens the prompts (§9.1).
 3. **Thinking length** is the dominant latency term, not prefill: 50–70 % of the wait, 150–1200 tokens,
@@ -656,8 +730,11 @@ So the *format* decision is now backend- and harness-shaped rather than one-form
    gain at 4B/9B (§6).
 5. **AVX-VNNI variant of the PTQ1_0 kernel** (`/D__AVXVNNI__`, drop `PTQ1A_FORCE_MADD`): legal to test
    (the two dots are documented as identical), requires runtime dispatch before shipping, gain unmeasured.
-6. **A DRAM/bandwidth reading on both machines** — decode is bandwidth-bound everywhere, and the laptop's
-   asymmetric 8+16 GB layout is currently an unquantified confound in any absolute comparison.
+   It is the one remaining PTQ1_0 item that could move the two laptops, both of which were measured with
+   the `vpmaddubsw` dot.
+6. **A DRAM/bandwidth reading on all three machines** — decode is bandwidth-bound everywhere, and the dev
+   laptop's asymmetric 8+16 GB layout is an unquantified confound in any absolute comparison against the
+   other two.
 7. **Quality**: three prompts per model is not a model-selection instrument; the PLAN Phase 1.2 ≥35-task
    suite is, and none of the speed work changes that.
 
@@ -675,6 +752,9 @@ So the *format* decision is now backend- and harness-shaped rather than one-form
 | `util/results/prompts/<label>.jsonl` | `util/bench` results: command, explanation, reasoning, timings |
 | `util/ggufinfo.py` | GGUF header inspector used for §2 (no deps, no numpy) |
 | workstation `bench-logs/`, `README_ptq1-avx2-windows.md` §7.1 | Ryzen 9 5900X sessions A/B, hook A/B, CPU MTP, PPL check |
+| `D:\Source\psw\bench-logs\r6600h-session.log` | 2026-12-02 second-laptop session: every arm with its argv, env vars, binary path and timestamp |
+| `D:\Source\psw\bench-logs\r6600h-<arm>.log` | one file per arm (`4b-ptq1-fast0`, `4b-pq2-repack`, `27b-ptq1-fast7`, `4b-pq2-mtp-r1`, …) |
+| `D:\Source\psw\bench-logs\r6600h-run.ps1` | the runner that produced them (stages 1–4) |
 
 Reproduce a CPU arm exactly as in §1.3:
 
