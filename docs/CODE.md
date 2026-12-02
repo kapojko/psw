@@ -90,11 +90,14 @@ is **PowerShell 7** everywhere (PLAN decision D11); all verdicts run under `pwsh
 
 Subcommands:
 - **update** (default): reflects `Get-Command` (Cmdlet+Function) into `corpus/cmdlets.jsonl` —
-  skeleton records (names/types/aliases/module, common parameters marked + boilerplate) with
-  empty description slots. Per-name re-lookup fills parameter metadata for not-yet-imported
-  modules (bulk enumeration yields it empty); duplicate listings (pwsh + Windows PowerShell
-  module paths) are deduped keeping the richest metadata. Refreshes skeletons without losing
-  curation (parameter union by name). Syncs `recipe_seeds.jsonl` → `recipes.jsonl`. Purely
+  **tier-1 whitelist only** (built-in Microsoft modules, 382 PS7-available commands): skeleton
+  records (names/types/aliases/module, common parameters marked + boilerplate) with empty
+  description slots. Per-name re-lookup fills parameter metadata for not-yet-imported modules
+  (bulk enumeration yields it empty) and drops stale-manifest phantoms unresolvable after
+  autoload; duplicate listings (pwsh + Windows PowerShell module paths) are deduped keeping the
+  richest metadata. Refreshes skeletons without losing curation (parameter union by name) and
+  **prunes** records absent from the skeleton (out-of-scope modules, profile/session junk, the
+  tool's own functions, phantoms). Syncs `recipe_seeds.jsonl` → `recipes.jsonl`. Purely
   mechanical, offline.
 - **check**: unfilled counts by status/scope (built-in Microsoft vs all).
 - **validate**: mechanical gates on filled items — one-line/length text gates; every mentioned

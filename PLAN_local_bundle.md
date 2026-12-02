@@ -1,8 +1,8 @@
 # PLAN: local (offline) inference bundle for `psw`
 
-Status: **in progress (rev. 6 — Phase 1.1 corpus machinery DONE and tested; corpus partially filled:
-71/1726 cmdlet cards + 10/10 recipes verified; bulk fill of the remaining 313 built-in cards is the
-rest of step 1.1, then §1.2 engine integration).**
+Status: **in progress (rev. 7 — Phase 1.1 corpus machinery DONE and tested; corpus fill in progress:
+71 tier-1 cards + 10/10 recipes verified; tier-1 scope = 382 built-in cards; overnight bulk fill
+of the remaining built-ins, then §1.2 engine integration).**
 Single plan of record. Measurement record: `REPORT_model_bench.md` (this repo) and
 `README_ptq1-avx2-windows.md` on the engine branch (`D:\Github\llama-prism`, branch `ptq1-cpu`).
 `TODO_local_bundle.md` is deleted — its verified facts and measurements are superseded by those two.
@@ -164,12 +164,18 @@ not-yet-imported modules (bulk enumeration yields empty parameter metadata); ske
 the sandbox dir (an open `_output.txt` inside it pollutes dir-enumerating examples); completeness
 gate (unfilled non-common parameter descriptions block `verified`); one retry for transient file
 locks; `-Force` never overwrites `reviewed` (human-curated) items; `author` defaults to built-in
-cmdlets (`-IncludeNonBuiltin` widens). Current state: 71/1726 cards curated (70 verified + 1
-reviewed; all built-in), 10/10 recipes execution-verified, `validate` 81/81 clean. Remaining for
-step 1.1: bulk-fill the 313 empty built-in cards (≈6 h / ≈$4 at deepseek-v4.1-flash probe rates),
-periodic `validate`, re-author problem items with `-Force -Only`; non-built-in cards (1342) are
-optional coverage (name-only fallback lines suffice per the coverage rule above). Full utility
-docs + probe results: `util/corpus/README.md`.
+cmdlets. **Scope is a tier-1 whitelist** (built-in Microsoft modules only — 382 PS7-available
+commands): `update` prunes everything else from the curated source — exotic Windows modules,
+dev tools, profile/session junk, the tool's own functions, 5.1-only modules, and stale-manifest
+phantoms (CimCmdlets lists Export/Import-BinaryMiLog, absent from the PS7 binary — dropped by a
+post-autoload resolvability check). Tier-2 = runtime name-only reflection lines for whatever
+local modules exist (the coverage fallback above) — never curated, ranked below tier-1 in search.
+Rationale: the small model's grep budget (~300 tokens / 3 searches) must not be stolen by
+irrelevant hits; "normal PowerShell" is exactly the built-in surface. Current state: 71 tier-1
+cards curated (70 verified + 1 reviewed), 10/10 recipes execution-verified, `validate` 81/81
+clean. Remaining for step 1.1: bulk-fill the remaining built-in cards (≈5–6 h / ≈$3.5 at
+deepseek-v4.1-flash probe rates), morning `update` (refresh + prune), `validate`, `-RetryFailed`
+passes until clean. Full utility docs + probe results: `util/corpus/README.md`.
 
 ### 1.2 Engine integration shape
 
@@ -210,7 +216,9 @@ decode (~25–60 tokens per tool call at 29–60 t/s), so the tool set minimizes
 This replaces the earlier `list_commands` / `get_help` / `validate_command` trio. The grep shape is
 deliberate: local models already have a strong grep/regex/context-lines prior from coding-agent
 training data (observed in the pi-vcc-mini fork), so the tool leverages existing behavior instead of
-teaching a query DSL. The schema is frozen as of the D4 verification check — teacher data in Phase 4
+teaching a query DSL. **Result ranking (v1 scope):** curated tier-1 lines and recipes outrank
+tier-2 name-only fallback lines, so the ~300-token hit cap is spent on shipped knowledge first.
+The schema is frozen as of the D4 verification check — teacher data in Phase 4
 is generated against exactly this format.
 
 **System prompt** (~200 tokens, static prefix; **fully procedural** — no rule may depend on the model

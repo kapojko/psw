@@ -33,10 +33,20 @@ pwsh -File util/corpus_update.ps1 validate -TempDir D:\Temp   # re-run all mecha
 
 | subcommand | what it does |
 |---|---|
-| `update` (default) | Reflects `Get-Command` (Cmdlet + Function) into `cmdlets.jsonl`: names, types, aliases, module, common parameters (pre-filled boilerplate). Adds missing cmdlets with **empty description slots**; refreshes skeletons without losing curation (parameters unioned by name). Commands from not-yet-imported modules (script/CDXML) get a per-name re-lookup so parameter metadata is never silently empty. Syncs `recipe_seeds.jsonl` → `recipes.jsonl`. Purely mechanical, offline. |
+| `update` (default) | Reflects `Get-Command` into `cmdlets.jsonl` — **tier-1 whitelist only** (built-in Microsoft modules, 382 PS7-available commands): names, types, aliases, module, common parameters. Adds missing cmdlets with **empty description slots**; refreshes skeletons without losing curation (parameters unioned by name); **prunes** records absent from the skeleton (out-of-scope modules, junk, phantoms). Per-name re-lookup fills metadata for not-yet-imported modules and drops stale-manifest phantoms. Syncs `recipe_seeds.jsonl` → `recipes.jsonl`. Purely mechanical, offline. |
 | `check` | Unfilled counts by status and scope (built-in Microsoft vs all), parameter slots, examples, recipes. |
 | `validate` | Mechanical gates on all filled items (below). Clean pass promotes `filled → verified`; problems are recorded on the item and demote `verified → filled`. `-TempDir` required. |
 | `author` | Fills unfilled items with an LLM via the pi harness, one cmdlet card (or recipe) per run. Requires `-Limit N`, `-Model <provider/model>`, `-TempDir <dir>`. |
+
+### Scope: tier-1 whitelist
+
+The curated source ships **only built-in Microsoft modules** (382 PS7-available commands) plus
+recipes — "normal PowerShell". `update` excludes and prunes everything else: exotic Windows
+modules (Storage, NetSecurity, Dism…), dev tools (Pester), profile/session functions, the tool's
+own functions, 5.1-only modules, and stale-manifest phantoms (e.g. CimCmdlets' BinaryMiLog pair).
+Rationale: the runtime model's grep budget (~300 tokens / 3 searches per request) must not be
+stolen by irrelevant hits. Other local modules stay discoverable at runtime via name-only
+reflection lines (tier-2, PLAN §1.1 coverage fallback), ranked below curated lines in search.
 
 ### `author` flags
 
@@ -63,7 +73,7 @@ just repeat `author -Limit 50 ...` — it is **abort-safe and resumable** (see b
 
 | file | content |
 |---|---|
-| `cmdlets.jsonl` | one record per cmdlet: `name, command_type, module, module_version, builtin, aliases, description, parameters[{name,type,aliases,common,description}], examples[{title,command,fixture,static_only}], status, filled_by, filled_at, problems[]` |
+| `cmdlets.jsonl` | tier-1 (built-in whitelist) records only; one record per cmdlet: `name, command_type, module, module_version, builtin, aliases, description, parameters[{name,type,aliases,common,description}], examples[{title,command,fixture,static_only}], status, filled_by, filled_at, problems[]` |
 | `recipes.jsonl` | canonical one-liners for the REPORT §8 failure families: `id, family, task, command, fixture, assert, explanation, static_only, status, ...` |
 | `recipe_seeds.jsonl` | hand-written recipe tasks (10 families); `update` syncs them into `recipes.jsonl`, preserving filled records |
 | `author_log.jsonl` | append-only per-item log: model, seconds, tokens in/out, reasoning, cost, result, problems, workdir |
@@ -147,8 +157,8 @@ step 4: validity ≠ elegance).
 (`-Include` description) and marked `reviewed`; `Rename-Item`, `Get-Command`, `Get-Member` and the
 11 reflection-gap items re-authored with deepseek-v4.1-flash, all `verified`. Current state:
 **71/1726 cmdlet cards curated (70 verified + 1 reviewed), 10/10 recipes execution-verified,
-`validate` 81/81 clean.** Remaining: bulk-fill the empty built-in cards (`author` defaults to
-built-ins; `-IncludeNonBuiltin` for the rest), then `check` + `validate`.
+`validate` 81/81 clean.** Remaining: bulk-fill the remaining built-in cards, morning `update`
+(refresh + prune), then `check` + `validate`.
 
 **Bulk-run recovery**: if items fail (gate problems, or descriptions dropped by an early
 machinery bug — e.g. the reflection gap, fixed since), re-author them without picking names:
@@ -170,6 +180,8 @@ description cannot reach `verified`. Transient sandbox file locks (AV/indexer) a
 ```powershell
 # bulk fill: repeat in chunks, or one big -Limit overnight; abort-safe and resumable at any point
 pwsh -File util/corpus_update.ps1 author -Limit 500 -Model neuralwatt/deepseek-v4.1-flash -TempDir D:\Temp -Clean
+# morning: refresh skeletons + prune out-of-scope/junk/phantom records, then report
+pwsh -File util/corpus_update.ps1 update
 pwsh -File util/corpus_update.ps1 check
 # recipes (10 seeds):
 pwsh -File util/corpus_update.ps1 author -Limit 10 -Model neuralwatt/deepseek-v4.1-flash -Recipes -TempDir D:\Temp

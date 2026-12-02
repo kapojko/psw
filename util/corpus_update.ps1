@@ -137,6 +137,11 @@ function Get-BuiltinFlag {
 }
 
 function Get-MachineSkeleton {
+    # Tier-1 whitelist: only built-in Microsoft modules are curated/shipped (PLAN 1.1).
+    # Everything else - exotic Windows modules, dev tools, profile/session functions, this
+    # script's own functions - is excluded at the source. Runtime reflection covers local
+    # modules with name-only lines (coverage fallback). Module-less junk (A:, oss, script
+    # functions) drops out by definition, no origin-chasing needed.
     $aliasesByTarget = @{}
     Get-Command -CommandType Alias -ErrorAction SilentlyContinue | ForEach-Object {
         $target = $null
@@ -147,7 +152,9 @@ function Get-MachineSkeleton {
         }
     }
     $out = @()
-    Get-Command -CommandType Cmdlet, Function -ErrorAction SilentlyContinue | Sort-Object Name | ForEach-Object {
+    Get-Command -CommandType Cmdlet, Function -ErrorAction SilentlyContinue |
+        Where-Object { Get-BuiltinFlag $_.Source } |
+        Sort-Object Name | ForEach-Object {
         $info = $_
         $module = ''
         if ($info.Source) { $module = $info.Source }
@@ -156,16 +163,19 @@ function Get-MachineSkeleton {
         $params = @()
         $paramMap = $null
         try { $paramMap = $info.Parameters } catch { $paramMap = $null }
-        if ((-not $paramMap -or $paramMap.Count -eq 0) -and $info.Source) {
-            # Bulk enumeration of not-yet-imported modules (script/CDXML/binary) yields empty
-            # parameter metadata. Per-name lookup auto-loads the module and fills it in.
-            try {
-                $fresh = Get-Command -Name $info.Name -ErrorAction Stop
-                if ($fresh.Parameters -and $fresh.Parameters.Count -gt 0) {
-                    $paramMap = $fresh.Parameters
-                    if ($fresh.Module) { $moduleVersion = [string]$fresh.Module.Version }
-                }
-            } catch { $paramMap = $null }
+        if (($null -eq $paramMap -or $paramMap.Count -eq 0) -and $info.Source) {
+            # Bulk enumeration of not-yet-imported modules yields empty parameter metadata;
+            # per-name lookup auto-loads the module and fills it in. It also exposes PHANTOMS:
+            # names listed in a stale manifest but absent from the PS7 binary (CimCmdlets'
+            # Export/Import-BinaryMiLog) - unresolvable after autoload, they can never execute
+            # under PS7 and must not enter the corpus.
+            try { $fresh = Get-Command -Name $info.Name -ErrorAction Stop } catch { return }
+            if (-not $fresh) { return }
+            $f = @($fresh)[0] # a name can resolve to several commands (module path duplicates)
+            if ($null -ne $f.Parameters -and $f.Parameters.Count -gt 0) {
+                $paramMap = $f.Parameters
+                if ($f.Module) { $moduleVersion = [string]$f.Module.Version }
+            }
         }
         if ($paramMap) {
             foreach ($key in ($paramMap.Keys | Sort-Object)) {
@@ -214,6 +224,7 @@ function Invoke-Update {
     $byName = @{}
     foreach ($r in $existing) { $byName[$r.name] = $r }
     $skeleton = Get-MachineSkeleton
+    if (@($skeleton).Count -eq 0) { throw 'update: reflection returned no commands - aborting, corpus untouched' }
     $added = 0; $refreshed = 0
     foreach ($s in $skeleton) {
         if (-not $byName.ContainsKey($s.name)) {
@@ -246,6 +257,13 @@ function Invoke-Update {
         $cur.parameters = @($merged | Sort-Object { $_.name })
         $refreshed++
     }
+    # prune: records absent from the whitelisted PS7-available skeleton are out-of-scope,
+    # junk or phantoms. All allowlisted modules ship with pwsh on Windows, so absence means
+    # genuinely unavailable - safe to drop (curated tier-1 content always survives).
+    $skNames = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($s in $skeleton) { [void]$skNames.Add($s.name) }
+    $pruned = @($byName.Keys | Where-Object { -not $skNames.Contains($_) } | Sort-Object)
+    foreach ($k in $pruned) { $byName.Remove($k) }
     $rows = @($byName.Keys | Sort-Object | ForEach-Object { $byName[$_] })
     Write-JsonlAtomic $CmdletsFile $rows
     # sync recipe seeds (preserve filled records by id)
@@ -270,7 +288,9 @@ function Invoke-Update {
         }
     }
     Write-JsonlAtomic $RecipesFile $recipeRows
-    "update: +$added new, $refreshed refreshed, $($rows.Count) cmdlets total; $($recipeRows.Count) recipes"
+    "update: +$added new, $refreshed refreshed, -$($pruned.Count) pruned, $($rows.Count) cmdlets total; $($recipeRows.Count) recipes"
+    if ($pruned.Count -gt 0 -and $pruned.Count -le 20) { "  pruned: $($pruned -join ', ')" }
+    elseif ($pruned.Count -gt 20) { "  pruned (first 20): $(($pruned | Select-Object -First 20) -join ', ') ..." }
 }
 
 # ---------------------------------------------------------------- check
