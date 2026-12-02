@@ -1,7 +1,8 @@
 # PLAN: local (offline) inference bundle for `psw`
 
-Status: **agreed plan, not started (rev. 5 — harness-first reorder: corpus → harness → validation/suite
-inside it → model selection → conditional LoRA → bundle; spikes dissolved, 4B tool-calling verified).**
+Status: **in progress (rev. 6 — Phase 1.1 corpus machinery DONE and tested; corpus partially filled:
+71/1726 cmdlet cards + 10/10 recipes verified; bulk fill of the remaining 313 built-in cards is the
+rest of step 1.1, then §1.2 engine integration).**
 Single plan of record. Measurement record: `REPORT_model_bench.md` (this repo) and
 `README_ptq1-avx2-windows.md` on the engine branch (`D:\Github\llama-prism`, branch `ptq1-cpu`).
 `TODO_local_bundle.md` is deleted — its verified facts and measurements are superseded by those two.
@@ -148,7 +149,7 @@ Coverage fallback: curated text targets the built-in Microsoft cmdlets. A module
 machine with no shipped description still gets a name-only line (greppable), optionally with whatever
 local `Get-Help` synopsis exists — degraded but never blocking, and never LLM-generated at runtime.
 
-**Implementation (Phase 1.1, in progress):** `util/corpus_update.ps1` — subcommands
+**Implementation (Phase 1.1 — machinery DONE, corpus fill IN PROGRESS):** `util/corpus_update.ps1` — subcommands
 `update` (reflection skeleton, offline), `check` (unfilled counts), `validate` (text gates +
 static checks + sandboxed execution, all under `pwsh.exe` per D11), `author` (LLM slot-filling
 via the pi harness: `pi -p --model <M>`, one cmdlet card or recipe per run, `result.json`
@@ -156,7 +157,19 @@ contract, script-side mechanical re-validation is the hard gate; `-Limit`/`-Mode
 required). Curated source lives in `util/corpus/*.jsonl` (repo-resident, machine-independent);
 the per-machine runtime merge is §1.2. `util/validate.ps1` gained a `-Json` verdict mode and is
 the static-check engine. Examples carry an optional dev-time `fixture`; dangerous ones are
-`static_only` (script-enforced denylist + relative-path confinement).
+`static_only` (script-enforced denylist + relative-path confinement; forcing is a note, not a
+failure). Hard-won authoring facts baked into the machinery: per-name reflection fallback for
+not-yet-imported modules (bulk enumeration yields empty parameter metadata); skeleton dedupe
+(pwsh + Windows PowerShell module paths double-list commands); execution plumbing lives outside
+the sandbox dir (an open `_output.txt` inside it pollutes dir-enumerating examples); completeness
+gate (unfilled non-common parameter descriptions block `verified`); one retry for transient file
+locks; `-Force` never overwrites `reviewed` (human-curated) items; `author` defaults to built-in
+cmdlets (`-IncludeNonBuiltin` widens). Current state: 71/1726 cards curated (70 verified + 1
+reviewed; all built-in), 10/10 recipes execution-verified, `validate` 81/81 clean. Remaining for
+step 1.1: bulk-fill the 313 empty built-in cards (≈6 h / ≈$4 at deepseek-v4.1-flash probe rates),
+periodic `validate`, re-author problem items with `-Force -Only`; non-built-in cards (1342) are
+optional coverage (name-only fallback lines suffice per the coverage rule above). Full utility
+docs + probe results: `util/corpus/README.md`.
 
 ### 1.2 Engine integration shape
 

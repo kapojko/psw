@@ -33,7 +33,7 @@ pwsh -File util/corpus_update.ps1 validate -TempDir D:\Temp   # re-run all mecha
 
 | subcommand | what it does |
 |---|---|
-| `update` (default) | Reflects `Get-Command` (Cmdlet + Function) into `cmdlets.jsonl`: names, types, aliases, module, common parameters (pre-filled boilerplate). Adds missing cmdlets with **empty description slots**; refreshes skeletons without losing curation (parameters unioned by name). Syncs `recipe_seeds.jsonl` → `recipes.jsonl`. Purely mechanical, offline. |
+| `update` (default) | Reflects `Get-Command` (Cmdlet + Function) into `cmdlets.jsonl`: names, types, aliases, module, common parameters (pre-filled boilerplate). Adds missing cmdlets with **empty description slots**; refreshes skeletons without losing curation (parameters unioned by name). Commands from not-yet-imported modules (script/CDXML) get a per-name re-lookup so parameter metadata is never silently empty. Syncs `recipe_seeds.jsonl` → `recipes.jsonl`. Purely mechanical, offline. |
 | `check` | Unfilled counts by status and scope (built-in Microsoft vs all), parameter slots, examples, recipes. |
 | `validate` | Mechanical gates on all filled items (below). Clean pass promotes `filled → verified`; problems are recorded on the item and demote `verified → filled`. `-TempDir` required. |
 | `author` | Fills unfilled items with an LLM via the pi harness, one cmdlet card (or recipe) per run. Requires `-Limit N`, `-Model <provider/model>`, `-TempDir <dir>`. |
@@ -84,9 +84,11 @@ written atomically (`.tmp` + move), sorted by name for diffability.
    is the real gate: property-level hallucinations fail at runtime regardless of static checks.
 4. **Execution safety (script-enforced, not prompt-trusted)** — destructive-verb denylist
    (`Remove-/Stop-/Start-/Invoke-/...`, with narrow safe exceptions like `Set-Content`,
-   `New-Item`), relative paths only (no absolute, `..`, `$env:`, `~`), no side-effect .NET types,
-   no native system commands. Violations force `static_only` — the item still ships, but its
-   example is never executed. Fixtures are safety-checked too.
+   `New-Item`, `Clear-Content`, `Clear-Variable`), relative paths only (no absolute, `..`,
+   `$env:`, `~`, provider-drive paths like `env:`/`hklm:`), no side-effect .NET types,
+   no native system commands. Violations force `static_only` — recorded as a **note**, not a
+   failure: the item still verifies, its example is simply never executed. Fixtures are
+   safety-checked too.
 
 Examples may carry an optional dev-time **`fixture`** (setup script); the shipped command stays
 a clean idiomatic one-liner. Examples without a fixture must work in an empty directory.
@@ -139,9 +141,29 @@ step 4: validity ≠ elegance).
 ~$5 · daisyrose ≈ 17 h / $0 · swift ≈ 23 h / $0. Recommendation: bulk-fill with
 **deepseek-v4.1-flash**; local models are the offline fallback story.
 
-**Known cleanup at probe end**: `Move-Item`, `Rename-Item` (swift) flagged `filled` — re-author
-with `-Force`; `Get-Command -TotalCount` and `Get-Member -View` descriptions (daisyrose) need
-manual correction + `reviewed`.
+**Cleanup status (done)**: the probe's flagged items are resolved — `Move-Item` manually corrected
+(`-Include` description) and marked `reviewed`; `Rename-Item`, `Get-Command`, `Get-Member` and the
+11 reflection-gap items re-authored with deepseek-v4.1-flash, all `verified`. Current state:
+**71/1726 cmdlet cards curated (70 verified + 1 reviewed), 10/10 recipes execution-verified,
+`validate` 81/81 clean.** Remaining: bulk-fill the 313 empty built-in cards (`author` defaults to
+built-ins; `-IncludeNonBuiltin` for the rest), then `check` + `validate`.
+
+**Bulk-run recovery (if items failed with "result invents parameter")**: early skeletons could
+have empty parameter lists for commands from not-yet-imported modules (fixed in `update` since).
+After the run finishes: `update` (refresh skeletons), then re-author items whose non-common
+parameter descriptions are still empty (note: `validate` clears the `problems` array, so filter
+on empty descriptions, not on problems):
+
+```powershell
+$bad = @(Get-Content util/corpus/cmdlets.jsonl -Encoding UTF8 | ForEach-Object { ConvertFrom-Json $_ } |
+    Where-Object { $_.status -ne 'empty' -and @($_.parameters | Where-Object { -not $_.common -and [string]::IsNullOrWhiteSpace($_.description) }).Count -gt 0 } |
+    ForEach-Object name)
+pwsh -File util/corpus_update.ps1 author -Limit $bad.Count -Model neuralwatt/deepseek-v4.1-flash -Only ($bad -join ',') -Force -TempDir D:\Temp
+pwsh -File util/corpus_update.ps1 validate -TempDir D:\Temp
+```
+
+`validate` enforces completeness: a filled item with any unfilled non-common parameter
+description cannot reach `verified`. Transient sandbox file locks (AV/indexer) are retried once.
 
 ## Bulk fill workflow
 

@@ -90,22 +90,31 @@ is **PowerShell 7** everywhere (PLAN decision D11); all verdicts run under `pwsh
 
 Subcommands:
 - **update** (default): reflects `Get-Command` (Cmdlet+Function) into `corpus/cmdlets.jsonl` —
-  skeleton records (names/types/aliases/module, common parameters pre-filled with boilerplate)
-  with empty description slots. Refreshes skeletons without losing curation (parameter union by
-  name). Syncs `recipe_seeds.jsonl` → `recipes.jsonl`. Purely mechanical, offline.
+  skeleton records (names/types/aliases/module, common parameters marked + boilerplate) with
+  empty description slots. Per-name re-lookup fills parameter metadata for not-yet-imported
+  modules (bulk enumeration yields it empty); duplicate listings (pwsh + Windows PowerShell
+  module paths) are deduped keeping the richest metadata. Refreshes skeletons without losing
+  curation (parameter union by name). Syncs `recipe_seeds.jsonl` → `recipes.jsonl`. Purely
+  mechanical, offline.
 - **check**: unfilled counts by status/scope (built-in Microsoft vs all).
 - **validate**: mechanical gates on filled items — one-line/length text gates; every mentioned
   cmdlet name (approved-verb tokens) and `-Parameter` mention must resolve against the skeleton;
   static command checks via `util/validate.ps1 -Json`; sandboxed execution of safe examples
   (fresh dir per example, job timeout) and recipes (fixture → command → assert, exit-code gated).
-  Execution safety is script-enforced: destructive-verb denylist, relative paths only, no
-  `$env:`/absolute/parent paths, no side-effect .NET types; violations force `static_only`.
+  Execution safety is script-enforced: destructive-verb denylist (narrow safe exceptions incl.
+  `Set-Content`, `New-Item`, `Clear-Content`/`Clear-Variable`), relative paths only, no
+  `$env:`/absolute/parent/provider-drive (`env:`, `hklm:`…) paths, no side-effect .NET types;
+  violations force `static_only` — recorded as a **note**, not a failure. Completeness gate:
+  unfilled non-common parameter descriptions block `verified`. Execution plumbing (command/
+  fixture/assert scripts, output, verdict) lives in a sibling `meta-*` dir, keeping the sandbox
+  pristine; transient "file in use" failures are retried once in fresh dirs.
   Clean pass: `filled` → `verified`; problems are recorded on the item, never shipped as verified.
 - **author**: LLM slot-filling via the **pi harness** (dev-time only, requires `pi` in PATH):
   `pi -p --model <M> --mode json --no-session ...` per item in a `-TempDir` workdir, `task.md`
   attached, pi writes `result.json`; the script merges it and re-validates mechanically (the hard
   gate). Requires `-Limit`, `-Model`, `-TempDir`; optional `-Only` (name wildcards), `-Recipes`,
-  `-Force` (re-author non-reviewed items), `-Thinking`, `-TimeoutSec`. Examples may carry a
+  `-Force` (re-author non-reviewed items), `-IncludeNonBuiltin` (default scope: built-in Microsoft
+  cmdlets), `-Thinking`, `-TimeoutSec`. Examples may carry a
   dev-time `fixture`. Status flow: `empty → filled → verified → reviewed` (reviewed is manual,
   never overwritten). Token/cost accounting parsed from pi's json events (Strata-served models
   report reasoning inside `output`, `reasoning=0` means "not reported").

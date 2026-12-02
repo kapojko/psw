@@ -76,6 +76,7 @@ $DenyVerbs = @('Remove', 'Stop', 'Restart', 'Suspend', 'Resume', 'Reset', 'Clear
     'Trace', 'Debug', 'Use', 'Optimize', 'Repair', 'Resize', 'Initialize', 'Complete', 'Confirm',
     'Approve', 'Deny', 'Protect', 'Unprotect', 'Lock', 'Unlock', 'Hide', 'Show')
 $AllowSet = @('Set-Content', 'Set-Location', 'Set-Variable', 'Set-Item', 'Set-Alias', 'Set-PSBreakpoint')
+$AllowClear = @('Clear-Content', 'Clear-Variable', 'Clear-History', 'Clear-Host', 'Clear-Item', 'Clear-ItemProperty')
 $AllowNew = @('New-Item', 'New-Object', 'New-TimeSpan', 'New-Guid', 'New-Variable', 'New-Alias')
 $AllowAdd = @('Add-Content', 'Add-Member')
 $AllowWrite = @('Write-Output', 'Write-Host', 'Write-Verbose', 'Write-Warning', 'Write-Error', 'Write-Debug', 'Write-Information', 'Write-Progress')
@@ -88,6 +89,7 @@ function Test-ExampleSafety {
     param([string]$CommandText)
     if ($CommandText -match '[A-Za-z]:[\\/]' -or $CommandText -match '\\\\' -or $CommandText -match '\.\.[\\/]') { return 'absolute or parent-relative path' }
     if ($CommandText -match '(?i)\$env:|\$HOME|\$PROFILE|~[\\/]') { return 'environment/user path reference' }
+    if ($CommandText -match '(?i)\b(env|cert|hklm|hkcu|wsman|alias|function|variable|registry):') { return 'provider-drive qualified path' }
     if ($CommandText -match '\[(System\.)?(IO|Net|Diagnostics|ServiceProcess|Management\.Automation\.Runspaces)\.') { return '.NET type with side effects' }
     if ($CommandText -match '(?i)New-Object\s+(System\.)?(Net|IO|Diagnostics|ServiceProcess)\.') { return '.NET object with side effects' }
     if ($CommandText -match '(?i)\b(netsh|reg|cmd|shutdown|taskkill|sc|net|diskpart|bcdedit|powershell|pwsh|curl|wget)\b(\.exe)?\s') { return 'native system command' }
@@ -97,6 +99,7 @@ function Test-ExampleSafety {
         if ($DenyVerbs -contains $verb) {
             $allowed = $false
             if ($verb -eq 'Set' -and $AllowSet -contains $n) { $allowed = $true }
+            if ($verb -eq 'Clear' -and $AllowClear -contains $n) { $allowed = $true }
             if ($verb -eq 'New' -and $AllowNew -contains $n) { $allowed = $true }
             if ($verb -eq 'Add' -and $AllowAdd -contains $n) { $allowed = $true }
             if ($verb -eq 'Write' -and $AllowWrite -contains $n) { $allowed = $true }
@@ -151,6 +154,17 @@ function Get-MachineSkeleton {
         $params = @()
         $paramMap = $null
         try { $paramMap = $info.Parameters } catch { $paramMap = $null }
+        if ((-not $paramMap -or $paramMap.Count -eq 0) -and $info.Source) {
+            # Bulk enumeration of not-yet-imported modules (script/CDXML/binary) yields empty
+            # parameter metadata. Per-name lookup auto-loads the module and fills it in.
+            try {
+                $fresh = Get-Command -Name $info.Name -ErrorAction Stop
+                if ($fresh.Parameters -and $fresh.Parameters.Count -gt 0) {
+                    $paramMap = $fresh.Parameters
+                    if ($fresh.Module) { $moduleVersion = [string]$fresh.Module.Version }
+                }
+            } catch { $paramMap = $null }
+        }
         if ($paramMap) {
             foreach ($key in ($paramMap.Keys | Sort-Object)) {
                 $pm = $paramMap[$key]
@@ -184,7 +198,12 @@ function Get-MachineSkeleton {
             problems = @()
         }
     }
-    return $out
+    # same command can appear twice (pwsh + Windows PowerShell module paths); keep richest metadata
+    $dedup = @{}
+    foreach ($s in $out) {
+        if (-not $dedup.ContainsKey($s.name) -or @($s.parameters).Count -gt @($dedup[$s.name].parameters).Count) { $dedup[$s.name] = $s }
+    }
+    return @($dedup.Keys | Sort-Object | ForEach-Object { $dedup[$_] })
 }
 
 # ---------------------------------------------------------------- update
@@ -342,7 +361,7 @@ function Invoke-StaticBatch {
 function Invoke-ExecutionBatch {
     # $Tasks: [{id, command, fixture?, assert?}]. Each runs in a fresh sandbox dir under PS7,
     # inside a job with a timeout. Returns hashtable id -> @{ok; error}.
-    param($Tasks, [int]$PerItemTimeoutSec = 30)
+    param($Tasks, [int]$PerItemTimeoutSec = 30, [int]$Attempt = 1)
     $result = @{}
     if (@($Tasks).Count -eq 0) { return $result }
     $runDir = Join-Path $TempRoot ('exec-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
@@ -354,7 +373,8 @@ function Invoke-ExecutionBatch {
         $i++
         $safeId = ($t.id -replace '[^A-Za-z0-9_.-]', '_')
         $d = Join-Path $runDir ("$i-$safeId")
-        $row = [ordered]@{ id = $t.id; dir = $d; command = $t.command }
+        $m = Join-Path $runDir ("meta-$i-$safeId")
+        $row = [ordered]@{ id = $t.id; dir = $d; meta = $m; command = $t.command }
         if ($t.PSObject.Properties['fixture']) { $row['fixture'] = $t.fixture }
         if ($t.PSObject.Properties['assert']) { $row['assert'] = $t.assert }
         $withDirs += [pscustomobject]$row
@@ -367,18 +387,22 @@ $ErrorActionPreference = 'Stop'
 $rows = Get-Content -LiteralPath $TasksFile -Encoding UTF8 | Where-Object { $_.Trim() } | ForEach-Object { $_ | ConvertFrom-Json }
 foreach ($r in $rows) {
     $dir = [string]$r.dir
+    $meta = [string]$r.meta
     New-Item -ItemType Directory -Path $dir -Force | Out-Null
-    $verdict = Join-Path $dir '_verdict.txt'
-    $outFile = Join-Path $dir '_output.txt'
-    $cmdFile = Join-Path $dir '_command.ps1'
+    New-Item -ItemType Directory -Path $meta -Force | Out-Null
+    # plumbing lives OUTSIDE the sandbox: _output.txt held open by redirection would otherwise
+    # be picked up by examples enumerating the working dir (e.g. Get-ChildItem -Filter '*.txt')
+    $verdict = Join-Path $meta '_verdict.txt'
+    $outFile = Join-Path $meta '_output.txt'
+    $cmdFile = Join-Path $meta '_command.ps1'
     Set-Content -LiteralPath $cmdFile -Value ([string]$r.command) -Encoding UTF8
     $fixFile = $null; $assFile = $null
     if ($r.PSObject.Properties['fixture'] -and $r.fixture) {
-        $fixFile = Join-Path $dir '_fixture.ps1'
+        $fixFile = Join-Path $meta '_fixture.ps1'
         Set-Content -LiteralPath $fixFile -Value ([string]$r.fixture) -Encoding UTF8
     }
     if ($r.PSObject.Properties['assert'] -and $r.assert) {
-        $assFile = Join-Path $dir '_assert.ps1'
+        $assFile = Join-Path $meta '_assert.ps1'
         Set-Content -LiteralPath $assFile -Value ([string]$r.assert) -Encoding UTF8
     }
     $job = Start-Job -ScriptBlock {
@@ -423,6 +447,15 @@ foreach ($r in $rows) {
         $v = $line | ConvertFrom-Json
         $result[$v.id] = @{ ok = [bool]$v.ok; error = [string]$v.error }
     }
+    # transient file locks (AV/indexer on freshly created sandbox files): retry once in fresh dirs
+    if ($Attempt -lt 2) {
+        $retry = @($Tasks | Where-Object { $result.ContainsKey($_.id) -and -not $result[$_.id].ok -and $result[$_.id].error -match 'being used by another process' })
+        if ($retry.Count -gt 0) {
+            Start-Sleep -Seconds 2
+            $again = Invoke-ExecutionBatch -Tasks $retry -PerItemTimeoutSec $PerItemTimeoutSec -Attempt 2
+            foreach ($id in $again.Keys) { $result[$id] = $again[$id] }
+        }
+    }
     # keep sandbox dirs for inspection; they live in %TEMP%
     return $result
 }
@@ -445,6 +478,13 @@ function Invoke-CorpusValidation {
         if (-not $problemsById.ContainsKey($id)) { $problemsById[$id] = @() }
         $problemsById[$id] += $msg
     }
+    # safety forcing is a normal outcome (note), not a defect - it must not block 'verified'
+    $notesById = @{}
+    $addNote = {
+        param($id, $msg)
+        if (-not $notesById.ContainsKey($id)) { $notesById[$id] = @() }
+        $notesById[$id] += $msg
+    }
 
     $staticTasks = @()
     $execTasks = @()
@@ -454,6 +494,7 @@ function Invoke-CorpusValidation {
         foreach ($p in @(Test-TextGates -Text $r.description -Context "$($r.name) index" -OwnRecord $r -CmdletsByName $byName -KnownNames $known -ApprovedVerbs $verbs)) { & $addProblem $id $p }
         foreach ($p in $r.parameters) {
             if ($p.common) { continue }
+            if ($r.status -ne 'empty' -and [string]::IsNullOrWhiteSpace($p.description)) { & $addProblem $id "unfilled parameter description: -$($p.name)" }
             foreach ($msg in @(Test-TextGates -Text $p.description -Context "$($r.name) -$($p.name)" -OwnRecord $r -CmdletsByName $byName -KnownNames $known -ApprovedVerbs $verbs)) { & $addProblem $id $msg }
         }
         if ($r.status -ne 'empty' -and @($r.examples).Count -eq 0) { & $addProblem $id 'no examples' }
@@ -465,13 +506,13 @@ function Invoke-CorpusValidation {
             $reason = Test-ExampleSafety $ex.command
             if ($reason -and -not $ex.static_only) {
                 $ex.static_only = $true
-                & $addProblem $id "example $i forced static_only ($reason)"
+                & $addNote $id "example $i forced static_only ($reason)"
             }
             $fixReason = ''
             if ($ex.PSObject.Properties['fixture'] -and $ex.fixture) { $fixReason = Test-ExampleSafety $ex.fixture }
             if ($fixReason -and -not $ex.static_only) {
                 $ex.static_only = $true
-                & $addProblem $id "example $i fixture forced static_only ($fixReason)"
+                & $addNote $id "example $i fixture forced static_only ($fixReason)"
             }
             if (-not $ex.static_only -and -not $reason -and -not $fixReason) {
                 $t = [pscustomobject]@{ id = $exId; command = $ex.command }
@@ -488,7 +529,7 @@ function Invoke-CorpusValidation {
         $staticTasks += [pscustomobject]@{ id = "rc:$($r.id)"; command = $r.command }
         $reason = Test-ExampleSafety $r.command
         if ($reason) {
-            if (-not $r.static_only) { $r.static_only = $true; & $addProblem $id "forced static_only ($reason)" }
+            if (-not $r.static_only) { $r.static_only = $true; & $addNote $id "forced static_only ($reason)" }
         } elseif (-not $r.static_only) {
             if (-not $r.fixture -or -not $r.assert) { & $addProblem $id 'executable recipe needs fixture and assert' }
             else { $execTasks += [pscustomobject]@{ id = "rc:$($r.id)"; command = $r.command; fixture = $r.fixture; assert = $r.assert } }
@@ -540,7 +581,7 @@ function Invoke-CorpusValidation {
             $failed++
         }
     }
-    return [pscustomobject]@{ Checked = @($checkedCmdlets).Count + @($checkedRecipes).Count; Clean = $verified; WithProblems = $failed; ProblemsById = $problemsById }
+    return [pscustomobject]@{ Checked = @($checkedCmdlets).Count + @($checkedRecipes).Count; Clean = $verified; WithProblems = $failed; ProblemsById = $problemsById; NotesById = $notesById }
 }
 
 function Invoke-Validate {
@@ -550,6 +591,9 @@ function Invoke-Validate {
     Write-JsonlAtomic $CmdletsFile $cmdlets
     Write-JsonlAtomic $RecipesFile $recipeRows
     "validate: $($summary.Checked) items checked, $($summary.Clean) clean, $($summary.WithProblems) with problems"
+    foreach ($id in ($summary.NotesById.Keys | Sort-Object)) {
+        foreach ($msg in $summary.NotesById[$id]) { "  note: $id - $msg" }
+    }
     foreach ($id in ($summary.ProblemsById.Keys | Sort-Object)) {
         "  $id"
         foreach ($msg in $summary.ProblemsById[$id]) { "    - $msg" }
