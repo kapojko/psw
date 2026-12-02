@@ -8,6 +8,7 @@ psw would actually see.
 Related documents:
 - `../PLAN_local_bundle.md` — the plan of record (phases, decisions, targets)
 - `../REPORT_model_bench.md` — measurement record: engine kernels, CPU/GPU throughput, model results
+- `corpus/README.md` — the knowledge corpus utility (`corpus_update.ps1`): curated source, authoring via pi, mechanical gates, model probe results
 - `D:\Github\llama-prism\README_ptq1-avx2-windows.md` — the patched llama.cpp fork (PTQ1_0 kernels)
 - `toolcheck.ps1` — D4 tool-calling verification: starts a server, runs the search→submit loop, prints each `tool_calls` turn
 

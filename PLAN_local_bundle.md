@@ -6,9 +6,11 @@ Single plan of record. Measurement record: `REPORT_model_bench.md` (this repo) a
 `README_ptq1-avx2-windows.md` on the engine branch (`D:\Github\llama-prism`, branch `ptq1-cpu`).
 `TODO_local_bundle.md` is deleted — its verified facts and measurements are superseded by those two.
 
-Scope of this iteration: **Windows / PowerShell only** (both 7.x and 5.1 — the validator and knowledge
-index key off `$PSVersionTable` and probe the actual machine; version-sensitive checks are
-gated accordingly, including PS7-only syntax). bash/zsh support is deferred to a follow-up phase
+Scope of this iteration: **Windows / PowerShell 7 only** (D11 — the original "both 7.x and 5.1"
+scope was dropped during Phase 1.1: the 5.1 constraint taxes small models without addressing any
+observed failure class, and Win11 24H2's backported 5.1 makes the portability gate machine-ambiguous.
+Local mode probes `$PSVersionTable` at startup and requires PS7 with a friendly install hint).
+bash/zsh support is deferred to a follow-up phase
 after the whole chain (harness → validation → model → bundle) works end-to-end for PowerShell.
 **Flagged deviation** from the original goal (Windows + Linux): the model chosen here must be
 re-validated for bash in that phase, not assumed to transfer.
@@ -20,7 +22,7 @@ A skipped Phase 4 is a success, not a gap.
 
 | Phase | Scope | Status |
 |---|---|---|
-| 1 | Embedded harness: knowledge corpus (first step), local provider/engine, tools, repair loop | NOT STARTED |
+| 1 | Embedded harness: knowledge corpus (first step), local provider/engine, tools, repair loop | IN PROGRESS |
 | 2 | Validation toolchain + execution suite, built and tested inside the harness | NOT STARTED |
 | 3 | Model selection & measurements: dev candidate 4B PQ2_0-MTP, A/B arms, other ready models only if needed | NOT STARTED |
 | 4 | LoRA / training (conditional — only if Phase 3 finds no ready model that is both speedy and good) | NOT STARTED |
@@ -33,7 +35,7 @@ A skipped Phase 4 is a success, not a gap.
 | # | Decision | Rationale |
 |---|---|---|
 | D1 | Validation is **fully deterministic** — no LLM judge in the scoring loop | Reproducible, fast, no GPU contention. "Does it do what was asked" is encoded as executable assertions per task (Terminal-Bench-style: instruction + fixture + tests) |
-| D2 | Execution tasks run on the **Windows host in per-task fixture sandboxes**, not containers | Deterministic existence checks (modules, drives, PS 5.1 quirks) are only real on the host; Windows containers are heavy and differ from the target env; psw tasks are mostly filesystem/query tasks, safely fixturable. Service-class tasks are static-check-only (no admin in the suite) |
+| D2 | Execution tasks run on the **Windows host in per-task fixture sandboxes**, not containers | Deterministic existence checks (modules, drives, engine quirks) are only real on the host; Windows containers are heavy and differ from the target env; psw tasks are mostly filesystem/query tasks, safely fixturable. Service-class tasks are static-check-only (no admin in the suite) |
 | D3 | Teacher model = **Qwen3.8-Flash-Next** (180B-A6B MoE, AA Intelligence Index 28 — above Mistral Large, on par with GPT-6 Luna), run locally on the Linux box as an IQ3_XSS Strata finetune | Strong enough both as SFT teacher and, if ever needed, as an advisory reviewer (it is used for real coding work already). It is kept out of the *scoring loop* purely for reproducibility and speed (D1), not for lack of capability. Every teacher sample still passes the deterministic filter before entering the dataset |
 | D4 | Harness uses **native OpenAI-style tool calling** — **verified at 4B** | Check run on this machine (4B PQ2_0-MTP, Arc + MTP `n-max 2`, `llama-server --jinja`; script kept as `util/toolcheck.ps1`): `search` → `search` → `submit_command`, valid `tool_calls` with well-formed JSON args every turn, full loop ~9 s. `llama-server` implements the tool parser; no hand-rolled text protocol. The two-tool schema (§1.3) is frozen as of this check |
 | D5 | Thinking ON is the default hypothesis; **on/off is a Phase 3 measurement, not a pre-harness gate** | Expectation: small models fail without thinking — but measured 9B thinking-on latency (10.4 s mean on Arc, ~31 s patched CPU, *before* tool round-trips) already exceeds any comfortable budget. Measured inside the harness once it works (§3.2); thinking-off stays a candidate ship config, especially for a finetuned specialist. Latency is a measured envelope, not a gate (see Targets) |
@@ -42,6 +44,7 @@ A skipped Phase 4 is a success, not a gap.
 | D8 | Engine = PrismML fork `ptq1-cpu` branch (existing decision, unchanged) | Measured: kernels worth 1.66–1.75× decode / ~4× prefill; Vulkan on Arc is 2.5–3× over patched CPU (REPORT §3–5) |
 | D9 | Harness tool set = **`search` (grep over a disk corpus) + `submit_command` (validate-on-submit)**; system prompt is fully procedural | Prefill wall: full cmdlet index ≈ 15–17k tokens vs ~300-token capped grep slices (measured: 681 cmdlets on the dev laptop). Grep leverages the model's existing coding-agent prior. Structural validation can't be skipped and saves a round-trip + double decode of the command. Small models can't calibrate confidence, so prompt rules are actions ("search each cmdlet you will use"), not judgments ("don't invent") |
 | D10 | **Dev / first candidate = Ternary-Bonsai-2-4B PQ2_0-MTP-Q8_0** (with `--spec-draft-n-max 2`) for all harness development | Tool-calling verified (D4); GPU winner with MTP (REPORT §6: +80 % decode), CPU decode leader with the opt-in AVX2 repack (REPORT §4.1). Other models are probed only in Phase 3, and only if this one's results are unsatisfactory |
+| D11 | **PowerShell 7 only — the 5.1 compatibility requirement is dropped** (decided during Phase 1.1 corpus authoring) | The 5.1 rule is an extra constraint on a 4B model that addresses none of the observed failure classes (REPORT §8: invented identifiers, inverted comparisons, mangled syntax — never version leaks); even frontier models leak version-specific flags. Win11 24H2's backported 5.1 (has `-Hidden`/`-Depth` on `Get-ChildItem`) makes a 5.1 verdict machine-ambiguous. One engine (`pwsh.exe`) simplifies validator, corpus authoring and the system prompt. Local mode probes `$PSVersionTable` at startup and requires PS7 with an install hint (`winget install Microsoft.PowerShell`); "PowerShell 7 only" annotations in corpus descriptions stay as informational grep hits. Flagged deviation from the original both-engines scope |
 
 ## Targets (definition of done for the model question)
 
@@ -145,6 +148,16 @@ Coverage fallback: curated text targets the built-in Microsoft cmdlets. A module
 machine with no shipped description still gets a name-only line (greppable), optionally with whatever
 local `Get-Help` synopsis exists — degraded but never blocking, and never LLM-generated at runtime.
 
+**Implementation (Phase 1.1, in progress):** `util/corpus_update.ps1` — subcommands
+`update` (reflection skeleton, offline), `check` (unfilled counts), `validate` (text gates +
+static checks + sandboxed execution, all under `pwsh.exe` per D11), `author` (LLM slot-filling
+via the pi harness: `pi -p --model <M>`, one cmdlet card or recipe per run, `result.json`
+contract, script-side mechanical re-validation is the hard gate; `-Limit`/`-Model`/`-TempDir`
+required). Curated source lives in `util/corpus/*.jsonl` (repo-resident, machine-independent);
+the per-machine runtime merge is §1.2. `util/validate.ps1` gained a `-Json` verdict mode and is
+the static-check engine. Examples carry an optional dev-time `fixture`; dangerous ones are
+`static_only` (script-enforced denylist + relative-path confinement).
+
 ### 1.2 Engine integration shape
 
 - `psw` spawns and manages a **resident `llama-server`** child process (PrismML fork build,
@@ -192,7 +205,7 @@ assessing its own confidence, which is poorly calibrated at 4B: it hallucinates 
 "don't invent" is unenforceable by the model, "search each cmdlet you will use" is an action):
 
 ```
-You are psw. Output: one PowerShell command, PS 5.1-compatible.
+You are psw. Output: one PowerShell command.
 
 Tools:
 - search(pattern): regex grep over the PowerShell knowledge base (commands,
@@ -203,8 +216,7 @@ Tools:
 Steps:
 1. Choose the cmdlets for the task.
 2. search each of them. Use names and parameters from the results.
-3. Write one command. No PS7 syntax (?:, ??, -Parallel). No filters the user
-   did not ask for.
+3. Write one command. No filters the user did not ask for.
 4. submit_command.
 
 Think in 1-3 sentences before acting. Max 3 searches.
@@ -261,12 +273,12 @@ runner's attribution baseline.
 
 Build the layered validator **inside psw** (`internal/powershell`), not as a standalone script:
 the PowerShell logic (AST + metadata) lives in a `go:embed`-ed script shipped inside `psw.exe`;
-Go owns process spawn, JSON schema, timeouts, engine choice (`powershell.exe` for the 5.1 verdict,
-`pwsh.exe` for 7) and the index cache. Expose it as a utility flag/subcommand
+Go owns process spawn, JSON schema, timeouts, the engine (`pwsh.exe` — PowerShell 7, D11)
+and the index cache. Expose it as a utility flag/subcommand
 (e.g. `psw --validate-json <command>`) so bench and the suite runner call **the exact same code the
 runtime repair loop uses** — scoring must measure what ships. It replaces the provisional
 `util/validate.ps1` in the loop (§1.4); the old script becomes a thin dev wrapper or is retired.
-Performance: powershell.exe spawn costs ~0.3–1 s, so the embedded script supports a **batch mode**
+Performance: pwsh.exe spawn costs ~0.5–1 s, so the embedded script supports a **batch mode**
 (JSONL in → JSONL out, one process) for scoring runs, and per-command checks read the cached
 knowledge corpus instead of re-enumerating `Get-Command`.
 
@@ -282,9 +294,7 @@ Layers, with JSON output:
   pipeline never produced;
 - **risk flags** (warning): destructive verbs without `-WhatIf`/`-Confirm`, writes outside cwd;
 - **semantic heuristics**: inverted date comparisons, directory `Length`, `-Encoding UTF8` BOM
-  behavior (version-gated: differs between PS 5.1 and 7);
-- **PS7-only syntax detection**: ternary `?:`, `??`/`??=`, `-Parallel` etc. flagged when the target
-  is 5.1 — parse under the lowest supported engine (5.1) for the portability verdict;
+  behavior (PS7 semantics, D11);
 - **machine-readable JSON**: `{id, syntax, cmdlets[], parameters[], properties[], identifiers[],
   warnings[], risky[]}` — consumed by the bench runner and the harness repair loop. Problems are
   **structured codes we generate ourselves** (`{cmdlet, parameter, problem}`), never localized

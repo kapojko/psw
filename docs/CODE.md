@@ -27,6 +27,17 @@ psw/
 │       └── system.go         # System prompt and message building
 ├── docs/
 │   └── CODE.md               # This file
+├── util/                     # Local-inference rig + knowledge corpus (dev-time, not shipped in psw.exe)
+│   ├── bench/                # Go bench runner (bare-mode latency/quality measurement)
+│   ├── results/              # Bench run outputs (jsonl)
+│   ├── validate.ps1          # Static command filter (parser + cmdlet/parameter existence), -Json verdict mode
+│   ├── toolcheck.ps1         # D4 tool-calling verification against llama-server
+│   ├── corpus_update.ps1     # Knowledge corpus maintenance: update | check | validate | author
+│   └── corpus/               # Curated corpus source (repo-resident, machine-independent)
+│       ├── cmdlets.jsonl     # One record per cmdlet: skeleton + description slots + examples + status
+│       ├── recipes.jsonl     # Canonical one-liners with fixture/assert (execution-verified)
+│       ├── recipe_seeds.jsonl# Hand-written recipe tasks (failure families from REPORT §8)
+│       └── author_log.jsonl  # Per-item authoring log: model, seconds, tokens, cost, result
 ├── AGENTS.md                 # Project overview for agents
 ├── README.md                 # User documentation
 ├── go.mod                    # Go module definition
@@ -71,6 +82,36 @@ PowerShell interaction utilities — syntax validation and command execution:
 ### internal/prompt
 Prompt construction and response parsing:
 - **system.go**: Default system prompt with structured XML output format, response parser
+
+### util/corpus_update.ps1 (Phase 1.1 knowledge corpus, PLAN_local_bundle.md)
+Maintains the **curated source** of the offline PowerShell knowledge corpus. The per-machine
+runtime cache (reflection + curated merge + machine state) is a later step (§1.2). Target engine
+is **PowerShell 7** everywhere (PLAN decision D11); all verdicts run under `pwsh.exe`.
+
+Subcommands:
+- **update** (default): reflects `Get-Command` (Cmdlet+Function) into `corpus/cmdlets.jsonl` —
+  skeleton records (names/types/aliases/module, common parameters pre-filled with boilerplate)
+  with empty description slots. Refreshes skeletons without losing curation (parameter union by
+  name). Syncs `recipe_seeds.jsonl` → `recipes.jsonl`. Purely mechanical, offline.
+- **check**: unfilled counts by status/scope (built-in Microsoft vs all).
+- **validate**: mechanical gates on filled items — one-line/length text gates; every mentioned
+  cmdlet name (approved-verb tokens) and `-Parameter` mention must resolve against the skeleton;
+  static command checks via `util/validate.ps1 -Json`; sandboxed execution of safe examples
+  (fresh dir per example, job timeout) and recipes (fixture → command → assert, exit-code gated).
+  Execution safety is script-enforced: destructive-verb denylist, relative paths only, no
+  `$env:`/absolute/parent paths, no side-effect .NET types; violations force `static_only`.
+  Clean pass: `filled` → `verified`; problems are recorded on the item, never shipped as verified.
+- **author**: LLM slot-filling via the **pi harness** (dev-time only, requires `pi` in PATH):
+  `pi -p --model <M> --mode json --no-session ...` per item in a `-TempDir` workdir, `task.md`
+  attached, pi writes `result.json`; the script merges it and re-validates mechanically (the hard
+  gate). Requires `-Limit`, `-Model`, `-TempDir`; optional `-Only` (name wildcards), `-Recipes`,
+  `-Force` (re-author non-reviewed items), `-Thinking`, `-TimeoutSec`. Examples may carry a
+  dev-time `fixture`. Status flow: `empty → filled → verified → reviewed` (reviewed is manual,
+  never overwritten). Token/cost accounting parsed from pi's json events (Strata-served models
+  report reasoning inside `output`, `reasoning=0` means "not reported").
+
+`util/validate.ps1` exposes `Test-PswCommandText` and a `-Json` mode (one `{id,status,problems[]}`
+per row) consumed by `corpus_update.ps1`; its original bench-filter behavior is unchanged.
 
 ## Key Interfaces
 
