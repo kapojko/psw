@@ -6,11 +6,12 @@ import (
 )
 
 // EnvironmentBlock returns a short (~15 token) environment description for the
-// harness system prompt: PS version/edition + OS string. Best-effort; returns
-// a fallback if powershell cannot be launched.
+// harness system prompt: PS version/edition + OS string. Reports the resolved
+// shell (Shell(), PLAN D14) — the engine that will actually execute the command.
+// Best-effort; returns a fallback if the shell cannot be launched.
 func EnvironmentBlock() string {
 	script := `"$($PSVersionTable.PSVersion) $($PSVersionTable.PSEdition); $([System.Environment]::OSVersion.VersionString())"`
-	out, err := exec.Command("powershell", "-NoProfile", "-Command", script).Output()
+	out, err := exec.Command(Shell(), "-NoProfile", "-Command", script).Output()
 	if err != nil {
 		return "PowerShell (version unknown)"
 	}

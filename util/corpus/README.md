@@ -4,7 +4,7 @@ Maintained by **`util/corpus_update.ps1`** (PLAN_local_bundle.md §1.1, Phase 1.
 
 This directory holds the **curated source** of the PowerShell knowledge corpus: repo-resident,
 machine-independent, authored once, shipped frozen in the bundle later. The per-machine runtime
-cache (reflection skeleton + curated merge + machine-state lines) is a separate later step
+cache (machine-state lines only, PLAN D13) is a separate later step
 (§1.2) — nothing here is built per machine at runtime, and **no LLM is anywhere near the runtime
 path**. The only LLM use is the explicit, dev-time `author` subcommand.
 
@@ -58,8 +58,10 @@ likely gain. Promoting one later is a one-line change in `Get-BuiltinFlag` + `up
 (`-IncludeNonBuiltin` is not the lever here; the module allowlist is).
 
 Rationale for a whitelist at all: the runtime model's grep budget (~300 tokens / 3 searches per
-request) must not be stolen by irrelevant hits. Other local modules stay discoverable at runtime via
-name-only reflection lines (tier-2, PLAN §1.1 coverage fallback), ranked below curated lines in search.
+request) must not be stolen by irrelevant hits. Other local modules are **not searched at all**
+(PLAN D13): they enter only the validator's existence universe via lazy per-name reflection on
+submit, so a correct command using an installed-module cmdlet is accepted, but name-only lines
+never compete for the model's hit budget.
 
 **Run `update` only on Windows.** The three D12 modules are in-box *Windows* modules; on a Linux or
 macOS box the reflection skeleton has none of them and the prune step deletes their 57 cards from the

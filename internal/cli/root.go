@@ -152,6 +152,14 @@ func runRoot(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("invalid mode %q (use harness, command, or question)", mode)
 	}
 
+	// PS7 expectation (PLAN D14): warn once when only Windows PowerShell 5.1 is
+	// available — parsing/execution degrade, but PS5-style commands still work.
+	if mode != "question" {
+		if w := powershell.ShellWarning(); w != "" {
+			fmt.Fprintln(os.Stderr, "Warning: "+w)
+		}
+	}
+
 	// Harness mode (default): tool-calling search -> compose -> submit -> repair loop.
 	if mode == "harness" {
 		tc, ok := client.(llm.ToolCallingClient)

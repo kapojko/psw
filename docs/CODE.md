@@ -36,6 +36,7 @@ psw/
 │   │   ├── corpus.go         # CorpusIndex + LoadCorpus + Search (regex grep + auto-expand)
 │   │   └── index.go          # FindCommand/HasParam/ClosestCommands/ClosestParams + levenshtein
 │   ├── powershell/           # PowerShell interaction (no script execution)
+│   │   ├── shell.go          # Shell()/ShellWarning(): pwsh-first resolution, 5.1 fallback (D14)
 │   │   ├── syntax.go         # Syntax validation via Parser API
 │   │   ├── analyze.go        # AST-based command/param extraction (validator foundation)
 │   │   ├── env.go            # EnvironmentBlock: PS version/edition + OS for the harness prompt
@@ -84,6 +85,7 @@ Handles all user interaction:
     - `question`: general Q&A (the old `-q` behavior).
     - Precedence: explicit `--mode` > `-q` (→ question) > default harness.
   - The shared `deliver()` tail handles `-c` copy / `-e` exec / plain print for both harness and command modes.
+  - In harness/command mode it prints a one-time stderr warning when `pwsh` is absent and psw falls back to Windows PowerShell 5.1 (PLAN D14).
 
 ### internal/config
 Manages application configuration:
@@ -103,7 +105,7 @@ LLM client abstraction:
 ### internal/harness
 Harness mode (PLAN §1.3/§1.4) - the tool-calling loop that produces a validated command:
 - **harness.go**: `Run(ctx, client, model, request, Options)` drives `search -> compose -> submit_command -> (repair)`. Owns the conversation history, executes the two tools, enforces the search (3) and repair (2) caps and the round cap (8). Returns a `Result` (command, explanation, accepted, problems, counts, fallback flag). The system prompt is the fully procedural §1.3 prompt + a short environment block.
-- **validator.go**: `ValidateCommand(command, idx)` is the provisional validator - runs `powershell.Analyze` (AST) and checks syntax + cmdlet existence + parameter existence against the corpus universe, each with a nearest-match suggestion. The corpus (not a hardcoded list) is the universe; single-word / `$`-prefixed tokens are skipped to avoid false positives.
+- **validator.go**: `ValidateCommand(command, idx)` is the provisional validator - runs `powershell.Analyze` (AST) and checks syntax + cmdlet existence + parameter existence against the corpus universe, each with a nearest-match suggestion. The corpus (not a hardcoded list) is the universe; single-word / `$`-prefixed tokens are skipped to avoid false positives. (PLAN D13: a lazy machine-wide fallback for names outside the tier-1 baseline lands in Milestone C, so correct commands using installed-module cmdlets are not false-rejected.)
 
 ### internal/tools
 Tool definitions + the searchable corpus (PLAN §1.3):
@@ -121,11 +123,12 @@ Lifecycle of the single builtin (in-repo) offline `llama-server.exe` (PLAN §1.2
 Engine launch args (PTQ1_0 CPU): `-m <gguf> --jinja -c 4096 -np 1 --port <port> [-t <threads>]` + `extra_args`.
 
 ### internal/powershell
-PowerShell interaction utilities — syntax validation and command execution:
+PowerShell interaction utilities — syntax validation and command execution. All shell spawns go through `Shell()` (PLAN D14): `pwsh` (PowerShell 7) preferred — the PS7 parser accepts 5.1-style code but not vice versa (ternary, `??`, `&&`/`||` are PS7-only syntax) — with a warned fallback to Windows PowerShell 5.1 when `pwsh` is not in PATH:
+- **shell.go**: `Shell()` resolves the executable once (`exec.LookPath("pwsh")`, else `powershell`); `ShellWarning()` returns the one-line install-hint warning when fallen back (empty otherwise). The CLI prints it once per run outside question mode.
 - **syntax.go**: Validates PowerShell command syntax using `[System.Management.Automation.Language.Parser]::ParseInput()` without executing scripts
-- **analyze.go**: `Analyze(command)` parses the command with the Parser API and returns `{syntax, syntax_errors, commands[{name, params}]}`. Uses `CommandAst.CommandElements` + `CommandParameterAst` (works in Windows PowerShell 5.1 and PS7 - `GetCommandElement()` is PS7-only) and reads stdout via `.Output()` so error text can never corrupt the JSON. Feeds the harness validator.
-- **env.go**: `EnvironmentBlock()` returns a short (~15 token) "PS version/edition; OS" string for the harness system prompt
-- **execute.go**: Executes PowerShell commands with real-time output streaming to host console
+- **analyze.go**: `Analyze(command)` parses the command with the Parser API and returns `{syntax, syntax_errors, commands[{name, params}]}`. Uses `CommandAst.CommandElements` + `CommandParameterAst` (works in Windows PowerShell 5.1 and PS7 - `GetCommandElement()` is PS7-only, keeping the fallback path working) and reads stdout via `.Output()` so error text can never corrupt the JSON. Feeds the harness validator.
+- **env.go**: `EnvironmentBlock()` returns a short (~15 token) "PS version/edition; OS" string for the harness system prompt, probed from the resolved shell (the engine that will actually execute the command)
+- **execute.go**: Executes PowerShell commands with real-time output streaming to host console, under the resolved shell
 
 ### internal/prompt
 Prompt construction and response parsing:

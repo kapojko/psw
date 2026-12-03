@@ -28,6 +28,8 @@ type Analysis struct {
 // Uses CommandAst.CommandElements[0] (works in Windows PowerShell 5.1 and PS7)
 // rather than GetCommandElement() which only exists in PS7+. stdout is read via
 // .Output() so PowerShell error text (stderr) can never corrupt the JSON.
+// Runs under the resolved shell (Shell(), PLAN D14): pwsh preferred so PS7-only
+// syntax is not false-rejected; the 5.1-safe AST access keeps the fallback working.
 func Analyze(command string) (*Analysis, error) {
 	script := "$cmd = " + psStringLiteral(command) + `
 $errors = $null
@@ -53,7 +55,7 @@ foreach ($c in $all) {
     commands      = $results
 } | ConvertTo-Json -Depth 6 -Compress
 `
-	out, err := exec.Command("powershell", "-NoProfile", "-NoLogo", "-Command", script).Output()
+	out, err := exec.Command(Shell(), "-NoProfile", "-NoLogo", "-Command", script).Output()
 	if err != nil {
 		return nil, fmt.Errorf("analyze failed: %w", err)
 	}

@@ -8,8 +8,9 @@ DONE**: harness/tools — LLM-seam tool-calling on `builtin`, `internal/tools` c
 nearest-match, `internal/harness` loop + provisional AST validator, `--mode harness|command|question`
 (harness default, graceful fallback). Verified offline on `ternary-bonsai-2-4b` (two queries accepted,
 unit tests reject `-Top` hallucination + unknown cmdlet).**
-Next: §1.2 **Milestone C** — full corpus runtime merge in Go (tier-2 name-only reflection + machine-state
-lines → per-machine cache), then **Milestone D** — `psw engine run --ttl` watchdog (E4).**
+Next: §1.2 **Milestone C** — machine knowledge, split indexes per D13 (machine-state lines → small
+per-machine cache; lazy validator fallback instead of a bulk tier-2 merge; D14 pwsh-first shell
+resolution DONE), then **Milestone D** — `psw engine run --ttl` watchdog (E4).**
 Single plan of record. Measurement record: `REPORT_model_bench.md` (this repo) and
 `README_ptq1-avx2-windows.md` on the engine branch (`D:\Github\llama-prism`, branch `ptq1-cpu`).
 `TODO_local_bundle.md` is deleted — its verified facts and measurements are superseded by those two.
@@ -54,6 +55,8 @@ A skipped Phase 4 is a success, not a gap.
 | D10 | **Dev / first candidate = Ternary-Bonsai-2-4B PTQ1_0** (plain, no spec head) for all harness development and for the v1 CPU bundle; **PQ2_0-MTP-Q8_0 stays the second arm** where a head pays (GPU, 12-core desktop) | Revised 2026-12-02 after the three-machine CPU data. PTQ1_0 wins CPU prefill by 1.6–2.1× on every machine and is equal or better on decode once MTP is measured against it on the same hardware (4B 24.2–24.6 vs 23.7–24.3, 9B 15.2 vs 13.3–13.7 t/s, REPORT §4.3): MTP on CPU is not the 2× lever the earlier single-machine reading suggested. PQ2_0 also costs 33 % more bytes at 4B, adds a runtime env var, and has no quality A/B against PTQ1_0. PQ2_0-MTP keeps the GPU arm (+80 % decode on the Arc, REPORT §6) and remains the model the tool-calling check was verified on (D4), so Phase 3 re-runs that check on 4B PTQ1_0 first |
 | D11 | **PowerShell 7 only — the 5.1 compatibility requirement is dropped** (decided during Phase 1.1 corpus authoring) | The 5.1 rule is an extra constraint on a 4B model that addresses none of the observed failure classes (REPORT §8: invented identifiers, inverted comparisons, mangled syntax — never version leaks); even frontier models leak version-specific flags. Win11 24H2's backported 5.1 (has `-Hidden`/`-Depth` on `Get-ChildItem`) makes a 5.1 verdict machine-ambiguous. One engine (`pwsh.exe`) simplifies validator, corpus authoring and the system prompt. Local mode probes `$PSVersionTable` at startup and requires PS7 with an install hint (`winget install Microsoft.PowerShell`); "PowerShell 7 only" annotations in corpus descriptions stay as informational grep hits. Flagged deviation from the original both-engines scope |
 | D12 | **Tier-1 whitelist extends to the in-box Windows networking query modules — `NetTCPIP`, `NetConnection`, `DnsClient` (+57 cards)**; `NetAdapter` (78 commands) and `NetSecurity` (106) stay tier-2 | Motivated by a real gate failure, not a hunch: the `port-owner` recipe's canonical answer `Get-NetTCPConnection` (NetTCPIP) was rejected by the curated-text gate as an unresolved name, because the whitelist covered only `Microsoft.PowerShell.*` — the standard port→PID answer was unshippable. These three modules are the read-only troubleshooting surface (`Get-NetTCPConnection`, `Get-NetUDPEndpoint`, `Test-NetConnection`, `Get-NetIPConfiguration`, `Get-NetRoute`, `Get-NetIPAddress`, `Get-NetConnectionProfile`, `Resolve-DnsName`, `Get-DnsClientServerAddress`…), i.e. answers to the observed network questions; 57 cards ≈ 1 h / ≈$0.7 at probe rates, and the write-side cards (`Set-`/`New-`/`Remove-Net*`, firewall-class operations) cost nothing at inference time because grep is selective. `NetAdapter`/`NetSecurity` are configuration/RDMA/QoS/VM surfaces whose read-only members are rare in the observed families: 184 more cards for little likely gain, so they stay tier-2 (runtime name-only lines) and can be promoted later on usage data. **Done 2026-12-03**: 57/57 cards authored (55 gate-verified + 2 hand-fixed), `validate` 449/449 clean, 76 min / $0.66 |
+| D13 | **Search corpus = shipped baseline only** (tier-1 cards + recipes + small machine-state lines); machine-wide reflection is demoted to a **lazy validator fallback**, never grepped | Tier-2 name-only lines carry no actionable knowledge (no descriptions/parameters, nothing for auto-expand) and steal the ~300-token grep budget on broad patterns — the same failure the D12 whitelist prevents. But the validator universe must stay machine-wide: baseline-only validation false-rejects *correct* commands using installed-module cmdlets (`Get-ADUser` on a machine with ActiveDirectory) — an unrepairable rejection that burns both repair rounds and tells the user a real cmdlet doesn't exist. Split indexes: search = baseline + machine-state cache; validation = tier-1 + targeted per-name `Get-Command` reflection on submit for names missing from tier-1. Kills the bulk tier-2 merge + module-change cache-invalidation machinery. Optional later: exact-name-only tier-2 lookup in search, if Phase 3 data shows a need |
+| D14 | **All psw-side PowerShell (parse/validate, env probe, execution) resolves `pwsh` first; if absent, warn once and fall back to Windows PowerShell 5.1** | The PS7 parser accepts 5.1-style code, but the 5.1 parser rejects PS7-only syntax (ternary, `??`, `&&`/`||`) — parsing under 5.1 false-rejects correct PS7 commands in the repair loop, and execution must run under the engine the env block advertises. Relaxes D11's "requires PS7" to expect-and-warn: PS5-style output stays fine everywhere; PS7-only code on a 5.1-only machine is a warned, degraded case. Implemented in `internal/powershell/shell.go` (parse/env/execute on the resolved shell; CLI prints the warning once, except in question mode) |
 
 ## Targets (definition of done for the model question)
 
@@ -110,7 +113,8 @@ authoring, not machinery) and everything else greps against it.
 
 ### 1.1 Knowledge corpus (the grep target for `search`) — first step
 
-Built once per machine (cached, invalidated on module changes). Three layers, **every line
+Shipped frozen baseline + a small per-machine cache (machine-state lines only, D13 — the
+machine-wide existence universe is validator-only). Three layers, **every line
 self-contained** so any grep hit is interpretable without surrounding context:
 
 - **Index** — one line per command: `Get-ChildItem [Management] : gets files and folders in a location`.
@@ -150,12 +154,14 @@ cycle — authoring-time verification uses the **already-existing provisional va
 4. **Mechanical gates on all curated text**: every cmdlet/parameter name mentioned in a description
    must resolve against the reflection skeleton (hallucinated names are rejected, not shipped);
    human spot-review per family for style — validity ≠ elegance.
-5. **Runtime build is purely mechanical and offline**: reflection skeleton + shipped curated text +
-   machine-state lines → corpus cache. **No LLM anywhere in the runtime path.**
+5. **Runtime build is purely mechanical and offline**: shipped curated text + machine-state lines →
+   per-machine search cache (D13); the machine-wide existence universe is reflected lazily by the
+   validator, not merged into the search corpus. **No LLM anywhere in the runtime path.**
 
-Coverage fallback: curated text targets the built-in Microsoft cmdlets. A module cmdlet on the user's
-machine with no shipped description still gets a name-only line (greppable), optionally with whatever
-local `Get-Help` synopsis exists — degraded but never blocking, and never LLM-generated at runtime.
+Coverage fallback (D13): curated text targets the built-in Microsoft cmdlets. A module cmdlet on the
+user's machine with no shipped card is resolved **by the validator only** — lazy targeted `Get-Command`
+reflection on submit — and never enters the searchable corpus: name-only grep hits carry no actionable
+knowledge and would steal the small model's hit budget. Never LLM-generated at runtime.
 
 **Implementation (Phase 1.1 — DONE: machinery built and the corpus filled, 439 cards, `validate`
 449/449 clean):** `util/corpus_update.ps1` — subcommands
@@ -177,9 +183,8 @@ cmdlets. **Scope is a tier-1 whitelist** (in-box Microsoft modules — the 382 P
 plus the 57 networking query commands of D12): `update` prunes everything else from the curated
 source — exotic Windows modules, dev tools, profile/session junk, the tool's own functions,
 5.1-only modules, and stale-manifest phantoms (CimCmdlets lists Export/Import-BinaryMiLog, absent
-from the PS7 binary — dropped by a post-autoload resolvability check). Tier-2 = runtime name-only
-reflection lines for whatever local modules exist (the coverage fallback above) — never curated,
-ranked below tier-1 in search. Rationale: the small model's grep budget (~300 tokens / 3 searches)
+from the PS7 binary — dropped by a post-autoload resolvability check). Tier-2 = whatever local modules exist beyond the whitelist — never curated and (D13) never searched:
+they enter only the validator's existence universe via lazy per-name reflection on submit. Rationale: the small model's grep budget (~300 tokens / 3 searches)
 must not be stolen by irrelevant hits; "normal PowerShell" is the in-box surface an admin actually
 works with. Four authoring facts came out of the fill — the first two are now stated in the task
 prompt, the last two are recorded here and in the hands-on docs: an example must not call a function
@@ -277,7 +282,7 @@ fast path; `auto`/default = the 4b model).
 |---|---|---|
 | **A — Engine slice** | Config (`builtin` section) + `internal/engine` lifecycle (lock / discover / `Ensure` / `Stop` / `Status` / port-conflict / crash-restart) + `builtin` provider + `psw engine start\|stop\|status` subcommands + docs. **command mode on builtin works offline** (`psw -m builtin/ternary-bonsai-2-4b "..."`). Validates lifecycle + recognition + stop before any harness work. | **DONE** (verified offline: status/start/stop path-verified, auto-spawn + attach, command-mode query on `ternary-bonsai-2-4b`, TTL `last_active` refresh, resident-warm + `kill_on_exit` clean-exit) |
 | **B — Harness** | LLM seam tool-calling extension + corpus search (tier-1: grep the shipped `util/corpus/*.jsonl`) + `internal/harness` loop (search cap 3, repair cap 2, `submit_command`→validator, nearest-match rejection rendering, final-answer extraction) + `--mode` flag (harness default). **Default `psw "..."` works offline end-to-end** (the §1.4 "done when"). | **DONE** (tool-calling seam on `builtin`; `internal/tools` corpus search + nearest-match; `internal/harness` loop + provisional AST validator via `powershell.Analyze`; `--mode harness\|command\|question`, harness default w/ graceful fallback; `powershell.Analyze` PS5.1-safe `CommandElements`/`CommandParameterAst`; verified offline on `ternary-bonsai-2-4b`: `Get-Process ... WorkingSet64 ...` and `Get-ChildItem -File -Recurse \| Where-Object ... 100MB` accepted; unit tests reject `-Top` hallucination + unknown cmdlet with nearest-match) |
-| **C — Full corpus** | Corpus runtime merge in Go: tier-2 name-only reflection lines (local modules) + machine-state lines (drives/services) → per-machine cache in the config dir (port of `corpus_update.ps1` reflection). | NOT STARTED |
+| **C — Machine knowledge (split indexes, D13)** | (a) Machine-state lines (installed modules, drives, services keyed on invariant `Name`) → small per-machine cache in the config dir, appended to the shipped baseline for `search`; (b) validator existence universe = tier-1 + lazy targeted `Get-Command <name>` reflection on submit for names missing from tier-1 (never grepped; nearest-match degrades to plain "unknown command" for tier-2 names). **No bulk tier-2 merge, no module-change invalidation of a big corpus.** D14 shell resolution (pwsh-first, warn + 5.1 fallback) belongs to this milestone. | IN PROGRESS (D14 done: `internal/powershell/shell.go`, parse/env/execute on the resolved shell, one-time CLI warning; machine-state cache + lazy validator fallback pending) |
 | **D — TTL watchdog** | `psw engine run --ttl` request-refreshed TTL helper (E4). | NOT STARTED |
 
 `docs/CODE.md` is updated at each step (repo rule) and the README gains an engine-usage
@@ -299,8 +304,9 @@ decode (~25–60 tokens per tool call at 29–60 t/s), so the tool set minimizes
 This replaces the earlier `list_commands` / `get_help` / `validate_command` trio. The grep shape is
 deliberate: local models already have a strong grep/regex/context-lines prior from coding-agent
 training data (observed in the pi-vcc-mini fork), so the tool leverages existing behavior instead of
-teaching a query DSL. **Result ranking (v1 scope):** curated tier-1 lines and recipes outrank
-tier-2 name-only fallback lines, so the ~300-token hit cap is spent on shipped knowledge first.
+teaching a query DSL. **Result ranking (v1 scope, D13):** the search corpus is the shipped baseline only — tier-1 cards,
+recipes and the small machine-state lines; tier-2 local-module names are validator-only and never
+grepped, so the ~300-token hit cap is never spent on name-only noise.
 The schema is frozen as of the D4 verification check — teacher data in Phase 4
 is generated against exactly this format.
 
@@ -383,8 +389,8 @@ and the index cache. Expose it as a utility flag/subcommand
 runtime repair loop uses** — scoring must measure what ships. It replaces the provisional
 `util/validate.ps1` in the loop (§1.4); the old script becomes a thin dev wrapper or is retired.
 Performance: pwsh.exe spawn costs ~0.5–1 s, so the embedded script supports a **batch mode**
-(JSONL in → JSONL out, one process) for scoring runs, and per-command checks read the cached
-knowledge corpus instead of re-enumerating `Get-Command`.
+(JSONL in → JSONL out, one process) for scoring runs, and per-command checks read the tier-1 cache first, falling back to targeted per-name
+`Get-Command` reflection only for names outside the baseline (D13) — never a full re-enumeration.
 
 Layers, with JSON output:
 
