@@ -1,10 +1,10 @@
 # PLAN: local (offline) inference bundle for `psw`
 
-Status: **in progress (rev. 8 — Phase 1.1 corpus machinery DONE and tested, corpus fill in progress:
-71 tier-1 cards + 10/10 recipes verified, tier-1 scope = 382 built-in cards; overnight bulk fill of the
-remaining built-ins runs in parallel with §1.2, whose engine side is DONE: pinned CPU build vendored at
+Status: **in progress (rev. 9 — Phase 1.1 corpus fill DONE: 382/382 tier-1 cards + 10/10 recipes,
+`validate` 392/392 clean; tier-1 scope then extended to the in-box networking query modules (D12, +57
+cards — `update` + `author` still to run). §1.2 engine side is DONE: pinned CPU build vendored at
 `engine/win-x64-cpu/`, llama.cpp `ptq1-cpu` @ `6e8cc2cea`, profile and runtime switches in the repo
-README).**
+README.**
 Single plan of record. Measurement record: `REPORT_model_bench.md` (this repo) and
 `README_ptq1-avx2-windows.md` on the engine branch (`D:\Github\llama-prism`, branch `ptq1-cpu`).
 `TODO_local_bundle.md` is deleted — its verified facts and measurements are superseded by those two.
@@ -48,6 +48,7 @@ A skipped Phase 4 is a success, not a gap.
 | D9 | Harness tool set = **`search` (grep over a disk corpus) + `submit_command` (validate-on-submit)**; system prompt is fully procedural | Prefill wall: full cmdlet index ≈ 15–17k tokens vs ~300-token capped grep slices (measured: 681 cmdlets on the dev laptop). Grep leverages the model's existing coding-agent prior. Structural validation can't be skipped and saves a round-trip + double decode of the command. Small models can't calibrate confidence, so prompt rules are actions ("search each cmdlet you will use"), not judgments ("don't invent") |
 | D10 | **Dev / first candidate = Ternary-Bonsai-2-4B PTQ1_0** (plain, no spec head) for all harness development and for the v1 CPU bundle; **PQ2_0-MTP-Q8_0 stays the second arm** where a head pays (GPU, 12-core desktop) | Revised 2026-12-02 after the three-machine CPU data. PTQ1_0 wins CPU prefill by 1.6–2.1× on every machine and is equal or better on decode once MTP is measured against it on the same hardware (4B 24.2–24.6 vs 23.7–24.3, 9B 15.2 vs 13.3–13.7 t/s, REPORT §4.3): MTP on CPU is not the 2× lever the earlier single-machine reading suggested. PQ2_0 also costs 33 % more bytes at 4B, adds a runtime env var, and has no quality A/B against PTQ1_0. PQ2_0-MTP keeps the GPU arm (+80 % decode on the Arc, REPORT §6) and remains the model the tool-calling check was verified on (D4), so Phase 3 re-runs that check on 4B PTQ1_0 first |
 | D11 | **PowerShell 7 only — the 5.1 compatibility requirement is dropped** (decided during Phase 1.1 corpus authoring) | The 5.1 rule is an extra constraint on a 4B model that addresses none of the observed failure classes (REPORT §8: invented identifiers, inverted comparisons, mangled syntax — never version leaks); even frontier models leak version-specific flags. Win11 24H2's backported 5.1 (has `-Hidden`/`-Depth` on `Get-ChildItem`) makes a 5.1 verdict machine-ambiguous. One engine (`pwsh.exe`) simplifies validator, corpus authoring and the system prompt. Local mode probes `$PSVersionTable` at startup and requires PS7 with an install hint (`winget install Microsoft.PowerShell`); "PowerShell 7 only" annotations in corpus descriptions stay as informational grep hits. Flagged deviation from the original both-engines scope |
+| D12 | **Tier-1 whitelist extends to the in-box Windows networking query modules — `NetTCPIP`, `NetConnection`, `DnsClient` (+57 cards)**; `NetAdapter` (78 commands) and `NetSecurity` (106) stay tier-2 | Motivated by a real gate failure, not a hunch: the `port-owner` recipe's canonical answer `Get-NetTCPConnection` (NetTCPIP) was rejected by the curated-text gate as an unresolved name, because the whitelist covered only `Microsoft.PowerShell.*` — the standard port→PID answer was unshippable. These three modules are the read-only troubleshooting surface (`Get-NetTCPConnection`, `Get-NetUDPEndpoint`, `Test-NetConnection`, `Get-NetIPConfiguration`, `Get-NetRoute`, `Get-NetIPAddress`, `Get-NetConnectionProfile`, `Resolve-DnsName`, `Get-DnsClientServerAddress`…), i.e. answers to the observed network questions; 57 cards ≈ 1 h / ≈$0.7 at probe rates, and the write-side cards (`Set-`/`New-`/`Remove-Net*`, firewall-class operations) cost nothing at inference time because grep is selective. `NetAdapter`/`NetSecurity` are configuration/RDMA/QoS/VM surfaces whose read-only members are rare in the observed families: 184 more cards for little likely gain, so they stay tier-2 (runtime name-only lines) and can be promoted later on usage data |
 
 ## Targets (definition of done for the model question)
 
@@ -166,18 +167,23 @@ not-yet-imported modules (bulk enumeration yields empty parameter metadata); ske
 the sandbox dir (an open `_output.txt` inside it pollutes dir-enumerating examples); completeness
 gate (unfilled non-common parameter descriptions block `verified`); one retry for transient file
 locks; `-Force` never overwrites `reviewed` (human-curated) items; `author` defaults to built-in
-cmdlets. **Scope is a tier-1 whitelist** (built-in Microsoft modules only — 382 PS7-available
-commands): `update` prunes everything else from the curated source — exotic Windows modules,
-dev tools, profile/session junk, the tool's own functions, 5.1-only modules, and stale-manifest
-phantoms (CimCmdlets lists Export/Import-BinaryMiLog, absent from the PS7 binary — dropped by a
-post-autoload resolvability check). Tier-2 = runtime name-only reflection lines for whatever
-local modules exist (the coverage fallback above) — never curated, ranked below tier-1 in search.
-Rationale: the small model's grep budget (~300 tokens / 3 searches) must not be stolen by
-irrelevant hits; "normal PowerShell" is exactly the built-in surface. Current state: 71 tier-1
-cards curated (70 verified + 1 reviewed), 10/10 recipes execution-verified, `validate` 81/81
-clean. Remaining for step 1.1: bulk-fill the remaining built-in cards (≈5–6 h / ≈$3.5 at
-deepseek-v4.1-flash probe rates), morning `update` (refresh + prune), `validate`, `-RetryFailed`
-passes until clean. Full utility docs + probe results: `util/corpus/README.md`.
+cmdlets. **Scope is a tier-1 whitelist** (in-box Microsoft modules — the 382 PS7-shipped commands
+plus the 57 networking query commands of D12): `update` prunes everything else from the curated
+source — exotic Windows modules, dev tools, profile/session junk, the tool's own functions,
+5.1-only modules, and stale-manifest phantoms (CimCmdlets lists Export/Import-BinaryMiLog, absent
+from the PS7 binary — dropped by a post-autoload resolvability check). Tier-2 = runtime name-only
+reflection lines for whatever local modules exist (the coverage fallback above) — never curated,
+ranked below tier-1 in search. Rationale: the small model's grep budget (~300 tokens / 3 searches)
+must not be stolen by irrelevant hits; "normal PowerShell" is the in-box surface an admin actually
+works with. Two authoring traps found during the fill (now stated in the task prompt and in the
+hands-on docs): an example must not call a function it defines itself — the static gate reports the
+call as an unknown command; and an example of a cmdlet that *declares* an error (`Write-Error`) can
+never execute, because the sandbox runs with `$ErrorActionPreference = 'Stop'` — such examples are
+`static_only` by definition. Current state (**step 1.1 done**, 2026-12-03): 382/382 tier-1 cards
+curated (379 `verified` + 3 hand-corrected `reviewed`), 10/10 recipes execution-verified, `validate`
+**392/392 clean**. Remaining for 1.1: `update` to reflect the D12 modules (+57 empty cards), author
+them (≈1 h / ≈$0.7 at the deepseek-v4.1-flash probe rates), `validate`. Full utility docs + probe
+results: `util/corpus/README.md`.
 
 ### 1.2 Engine integration shape
 
