@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/kapojko/psw/internal/config"
+	"github.com/kapojko/psw/internal/harness"
 	"github.com/kapojko/psw/internal/llm"
 	"github.com/kapojko/psw/internal/powershell"
 	"github.com/kapojko/psw/internal/prompt"
@@ -50,6 +51,7 @@ Examples:
 	cmd.Flags().BoolVarP(&flags.Question, "question", "q", false, "General question mode (not PowerShell-specific)")
 	cmd.Flags().BoolVarP(&flags.Exec, "exec", "e", false, "Execute the command after syntax check")
 	cmd.Flags().BoolVarP(&flags.Verbose, "verbose", "v", false, "Verbose output (debug info)")
+	cmd.Flags().StringVarP(&flags.Mode, "mode", "", "", "Operation mode: harness (default), command, or question")
 
 	// Add --help flag for compatibility
 	cmd.Flags().BoolP("help", "h", false, "Help for psw")
@@ -137,74 +139,97 @@ func runRoot(cmd *cobra.Command, args []string) error {
 		}
 	}
 
-	// Build messages based on mode
+	ctx := context.Background()
+
+	// Resolve effective mode: explicit -mode > -q > default harness.
+	mode := flags.Mode
+	switch {
+	case mode == "" && flags.Question:
+		mode = "question"
+	case mode == "":
+		mode = "harness"
+	case mode != "harness" && mode != "command" && mode != "question":
+		return fmt.Errorf("invalid mode %q (use harness, command, or question)", mode)
+	}
+
+	// Harness mode (default): tool-calling search -> compose -> submit -> repair loop.
+	if mode == "harness" {
+		tc, ok := client.(llm.ToolCallingClient)
+		if ok {
+			res, err := harness.Run(ctx, tc, modelRef.ModelID, userPrompt, harness.Options{
+				EnvBlock:    powershell.EnvironmentBlock(),
+				MaxSearches: 3,
+				MaxRepairs:  2,
+			})
+			if err != nil {
+				return fmt.Errorf("harness: %w", err)
+			}
+			cfg.LastRequest = &config.LastRequest{Prompt: userPrompt, Command: res.Command}
+			if saveErr := cfg.Save(); saveErr != nil {
+				fmt.Fprintf(os.Stderr, "Warning: failed to save last request: %v\n", saveErr)
+			}
+			if flags.Verbose {
+				log.Printf("[DEBUG] harness: %d searches, %d repairs, accepted=%v fallback=%v", res.Searches, res.Repairs, res.Accepted, res.Fallback)
+			}
+			return deliver(res.Command, res.Explanation, res.Accepted, res.Problems)
+		}
+		fmt.Fprintln(os.Stderr, "Note: harness mode is not supported by this provider; falling back to command mode.")
+		mode = "command"
+	}
+
+	// Command / question mode (existing single-shot path).
 	var messages []llm.Message
-	if flags.Question {
+	if mode == "question" {
 		messages = prompt.BuildQuestionMessages(userPrompt)
 	} else {
 		messages = prompt.BuildMessages(userPrompt)
 	}
 
-	// Send request
-	ctx := context.Background()
 	response, err := client.ChatCompletion(ctx, modelRef.ModelID, messages)
 	if err != nil {
 		return fmt.Errorf("LLM request failed: %w", err)
 	}
 
-	// Handle response based on mode
-	if flags.Question {
-		// Question mode: display response as-is
+	if mode == "question" {
 		fmt.Println(response)
-	} else {
-		// PowerShell mode: parse and display command/explanation
-		command, explanation := prompt.ParseResponse(response)
-
-		// Save last request/response
-		cfg.LastRequest = &config.LastRequest{
-			Prompt:  userPrompt,
-			Command: command,
-		}
-		if saveErr := cfg.Save(); saveErr != nil {
-			// Non-fatal: just warn
-			fmt.Fprintf(os.Stderr, "Warning: failed to save last request: %v\n", saveErr)
-		}
-
-		// Check syntax
-		syntaxValid, syntaxErrors := powershell.CheckSyntax(command)
-
-		if flags.Copy {
-			// Copy command to clipboard
-			if err := CopyToClipboard(command); err != nil {
-				return fmt.Errorf("failed to copy to clipboard: %w", err)
-			}
-			printOutput(command, explanation, true, syntaxValid, syntaxErrors)
-		} else if flags.Exec {
-			// Execute mode: display command with syntax info
-			printOutput(command, explanation, false, syntaxValid, syntaxErrors)
-
-			if !syntaxValid {
-				return nil
-			}
-
-			// Prompt for execution
-			fmt.Print("Execute command? [e/y to execute, any other to cancel]: ")
-			reader := bufio.NewReader(os.Stdin)
-			input, _ := reader.ReadString('\n')
-			input = strings.TrimSpace(strings.ToLower(input))
-
-			if input == "e" || input == "y" {
-				fmt.Println()
-				if err := powershell.Execute(command); err != nil {
-					return fmt.Errorf("execution failed: %w", err)
-				}
-			}
-		} else {
-			// Display full response
-			printOutput(command, explanation, false, syntaxValid, syntaxErrors)
-		}
+		return nil
 	}
 
+	command, explanation := prompt.ParseResponse(response)
+	cfg.LastRequest = &config.LastRequest{Prompt: userPrompt, Command: command}
+	if saveErr := cfg.Save(); saveErr != nil {
+		fmt.Fprintf(os.Stderr, "Warning: failed to save last request: %v\n", saveErr)
+	}
+	syntaxValid, syntaxErrors := powershell.CheckSyntax(command)
+	return deliver(command, explanation, syntaxValid, syntaxErrors)
+}
+
+// deliver handles the shared tail for command + harness modes: copy / exec /
+// print, driven by the -c / -e flags.
+func deliver(command, explanation string, syntaxValid bool, syntaxErrors []string) error {
+	if flags.Copy {
+		if err := CopyToClipboard(command); err != nil {
+			return fmt.Errorf("failed to copy to clipboard: %w", err)
+		}
+		printOutput(command, explanation, true, syntaxValid, syntaxErrors)
+	} else if flags.Exec {
+		printOutput(command, explanation, false, syntaxValid, syntaxErrors)
+		if !syntaxValid {
+			return nil
+		}
+		fmt.Print("Execute command? [e/y to execute, any other to cancel]: ")
+		reader := bufio.NewReader(os.Stdin)
+		input, _ := reader.ReadString('\n')
+		input = strings.TrimSpace(strings.ToLower(input))
+		if input == "e" || input == "y" {
+			fmt.Println()
+			if err := powershell.Execute(command); err != nil {
+				return fmt.Errorf("execution failed: %w", err)
+			}
+		}
+	} else {
+		printOutput(command, explanation, false, syntaxValid, syntaxErrors)
+	}
 	return nil
 }
 

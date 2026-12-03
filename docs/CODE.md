@@ -18,17 +18,27 @@ psw/
 │   │   └── paths.go          # Config file path resolution
 │   ├── llm/                  # LLM client implementations
 │   │   ├── client.go         # Client interface + NewClient factory
+│   │   ├── tools.go          # ToolSpec/ToolCall/ToolResponse + ToolCallingClient interface
 │   │   ├── openrouter.go     # OpenRouter provider
 │   │   ├── openai-compatible.go  # OpenAI Compatible provider
 │   │   ├── stepfun.go        # StepFun provider
-│   │   └── builtin.go        # Builtin local-engine provider (spawns/attaches engine)
+│   │   └── builtin.go        # Builtin local-engine provider (spawns/attaches engine; tool-calling)
 │   ├── engine/               # Builtin offline llama.cpp engine lifecycle
 │   │   ├── engine.go         # Engine (Ensure/Stop/Status), spawn + readiness
 │   │   ├── discover.go       # Supported-model discovery under model_dir
 │   │   ├── lock.go           # engine.lock.json state record (PID/port/model)
 │   │   └── process.go        # tasklist/taskkill/Get-Process helpers
+│   ├── harness/              # Harness mode: tool-calling search->compose->submit->repair loop
+│   │   ├── harness.go        # Run loop + system prompt + Result/Options
+│   │   └── validator.go      # ValidateCommand: syntax + cmdlet/param existence + nearest-match
+│   ├── tools/                # Harness tool definitions + corpus search + nearest-match
+│   │   ├── tools.go          # Definitions() (search + submit_command schemas) + LocateCorpusDir
+│   │   ├── corpus.go         # CorpusIndex + LoadCorpus + Search (regex grep + auto-expand)
+│   │   └── index.go          # FindCommand/HasParam/ClosestCommands/ClosestParams + levenshtein
 │   ├── powershell/           # PowerShell interaction (no script execution)
 │   │   ├── syntax.go         # Syntax validation via Parser API
+│   │   ├── analyze.go        # AST-based command/param extraction (validator foundation)
+│   │   ├── env.go            # EnvironmentBlock: PS version/edition + OS for the harness prompt
 │   │   └── execute.go        # Command execution with output streaming
 │   └── prompt/               # Prompt construction
 │       └── system.go         # System prompt and message building
@@ -66,8 +76,14 @@ Handles all user interaction:
   3. StepFun API key setup
   4. Default model selection (fetches available models)
 - **clipboard.go**: Copy command to Windows clipboard using PowerShell
-- **engine.go**: `psw engine <start|stop|status>` subcommand driving the builtin engine lifecycle
-- **root.go**: Main command execution - parses args, loads config, creates LLM client, sends request, parses response, checks syntax, optionally executes. Hosts the `engine` subcommand and the clean-exit teardown (builtin + `kill_on_exit`)
+- **engine.go**: `psw engine <start|stop|status|ttl>` subcommand driving the builtin engine lifecycle
+- **root.go**: Main command execution - parses args, loads config, creates LLM client, resolves the operation mode, and dispatches to the harness loop or the single-shot path. Hosts the `engine` subcommand and the clean-exit teardown (builtin + `kill_on_exit`).
+  - **Operation modes** (`--mode`, default `harness`): 
+    - `harness` (default): the tool-calling search→compose→submit→repair loop (§1.3). Used when the client implements `llm.ToolCallingClient`; otherwise gracefully falls back to `command`.
+    - `command`: the original single-shot XML `<command>/<explanation>` path.
+    - `question`: general Q&A (the old `-q` behavior).
+    - Precedence: explicit `--mode` > `-q` (→ question) > default harness.
+  - The shared `deliver()` tail handles `-c` copy / `-e` exec / plain print for both harness and command modes.
 
 ### internal/config
 Manages application configuration:
@@ -77,11 +93,23 @@ Manages application configuration:
 
 ### internal/llm
 LLM client abstraction:
-- **client.go**: Client interface with ChatCompletion and ListModels methods, plus the `NewClient` factory
+- **client.go**: `Client` interface (ChatCompletion, ListModels, ChatCompletionWithTools), `Message` (with optional `ToolCalls`/`ToolCallID` for the tool loop), and the `NewClient` factory
+- **tools.go**: `ToolSpec`/`ToolCall`/`ToolResponse` types + the `ToolCallingClient` interface (the harness-mode subset of providers)
 - **openrouter.go**: OpenRouter implementation using go-openai library with direct HTTP for model listing
 - **openai-compatible.go**: OpenAI Compatible implementation (local server)
 - **stepfun.go**: StepFun implementation using go-openai library (API key only, hardcoded endpoint)
-- **builtin.go**: Builtin provider. On each request it calls `engine.Ensure()` to start or attach to the in-repo llama.cpp engine, then issues an OpenAI-compatible chat request to `127.0.0.1:<port>/v1` and refreshes the engine idle timestamp.
+- **builtin.go**: Builtin provider. On each request it calls `engine.Ensure()` to start or attach to the in-repo llama.cpp engine, then issues an OpenAI-compatible chat request to `127.0.0.1:<port>/v1` and refreshes the engine idle timestamp. Implements `ToolCallingClient` (`ChatCompletionWithTools`) so the local PTQ1 model can drive the harness tool loop.
+
+### internal/harness
+Harness mode (PLAN §1.3/§1.4) - the tool-calling loop that produces a validated command:
+- **harness.go**: `Run(ctx, client, model, request, Options)` drives `search -> compose -> submit_command -> (repair)`. Owns the conversation history, executes the two tools, enforces the search (3) and repair (2) caps and the round cap (8). Returns a `Result` (command, explanation, accepted, problems, counts, fallback flag). The system prompt is the fully procedural §1.3 prompt + a short environment block.
+- **validator.go**: `ValidateCommand(command, idx)` is the provisional validator - runs `powershell.Analyze` (AST) and checks syntax + cmdlet existence + parameter existence against the corpus universe, each with a nearest-match suggestion. The corpus (not a hardcoded list) is the universe; single-word / `$`-prefixed tokens are skipped to avoid false positives.
+
+### internal/tools
+Tool definitions + the searchable corpus (PLAN §1.3):
+- **tools.go**: `Definitions()` returns the two frozen tool schemas (`search`, `submit_command`); `LocateCorpusDir()` finds `util/corpus` (exe-dir then CWD).
+- **corpus.go**: `CorpusIndex` (commands + recipes + by-name map), `LoadCorpus(dir)` (reads the JSONL), and `Search(pattern)` - case-insensitive regex grep over command names/descriptions/parameters/recipes with single-cmdlet auto-expand and a 20-line (~300 token) cap.
+- **index.go**: lookup + nearest-match helpers (`FindCommand`, `HasParam`, `ClosestCommands`, `ClosestParams`) and the Levenshtein distance used for "closest" suggestions.
 
 ### internal/engine
 Lifecycle of the single builtin (in-repo) offline `llama-server.exe` (PLAN §1.2):
@@ -95,6 +123,8 @@ Engine launch args (PTQ1_0 CPU): `-m <gguf> --jinja -c 4096 -np 1 --port <port> 
 ### internal/powershell
 PowerShell interaction utilities — syntax validation and command execution:
 - **syntax.go**: Validates PowerShell command syntax using `[System.Management.Automation.Language.Parser]::ParseInput()` without executing scripts
+- **analyze.go**: `Analyze(command)` parses the command with the Parser API and returns `{syntax, syntax_errors, commands[{name, params}]}`. Uses `CommandAst.CommandElements` + `CommandParameterAst` (works in Windows PowerShell 5.1 and PS7 - `GetCommandElement()` is PS7-only) and reads stdout via `.Output()` so error text can never corrupt the JSON. Feeds the harness validator.
+- **env.go**: `EnvironmentBlock()` returns a short (~15 token) "PS version/edition; OS" string for the harness system prompt
 - **execute.go**: Executes PowerShell commands with real-time output streaming to host console
 
 ### internal/prompt
@@ -159,9 +189,45 @@ per row) consumed by `corpus_update.ps1`; its original bench-filter behavior is 
 ```go
 type Client interface {
     ChatCompletion(ctx context.Context, model string, messages []Message) (string, error)
+    ChatCompletionWithTools(ctx context.Context, model string, messages []Message, tools []ToolSpec) (*ToolResponse, error)
     ListModels(ctx context.Context) ([]Model, error)
 }
 ```
+
+### llm.ToolCallingClient
+The harness-mode subset. A provider that can drive the tool loop:
+```go
+type ToolCallingClient interface {
+    ChatCompletionWithTools(ctx context.Context, model string, messages []Message, tools []ToolSpec) (*ToolResponse, error)
+}
+```
+`llm.Message` carries optional `ToolCalls []ToolCall` (assistant turn) and `ToolCallID string` (role=tool result turn). Currently only the **builtin** provider implements it; the CLI falls back to `command` mode for non-tool providers.
+
+## Harness Mode (default)
+
+Harness mode replaces the single-shot XML exchange with a tool-calling loop
+(`internal/harness`):
+
+```
+user request
+   |   (system prompt is fully procedural + ~15-token env block)
+   v
+LLM picks a tool:
+   search(pattern)        -> corpus regex grep (<=3 per request, capped ~300 tokens)
+   submit_command(command) -> ValidateCommand() against the corpus universe
+         |                        |
+         v                        v
+   more search / submit      REJECTED (problems + nearest-match) -> repair
+                                 or OK -> deliver, loop ends
+```
+
+- Caps: 3 searches, 2 repairs, 8 rounds total. Over cap / no clean accept =
+  *fallback* (the last command is still delivered, shown as invalid with its
+  problems).
+- The provisional validator checks syntax + cmdlet existence + parameter
+  existence with nearest-match suggestions (the REPORT §8 failure families).
+- Non-tool providers (openrouter/openai-compatible/stepfun) cannot run the loop,
+  so `psw` warns and falls back to `command` mode.
 
 ### config.ProviderConfig
 ```go

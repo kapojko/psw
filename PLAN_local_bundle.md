@@ -1,12 +1,15 @@
 # PLAN: local (offline) inference bundle for `psw`
 
-Status: **in progress (rev. 11 — Phase 1.1 corpus COMPLETE: 439/439 tier-1 cards (incl. D12 networking
+Status: **in progress (rev. 12 — Phase 1.1 corpus COMPLETE: 439/439 tier-1 cards (incl. D12 networking
 modules) + 10/10 recipes, `validate` 449/449 clean; §1.2 engine binary DONE (pinned CPU build vendored at
 `engine/win-x64-cpu/`, llama.cpp `ptq1-cpu` @ `6e8cc2cea`); §1.2 **Milestone A DONE**: `internal/engine`
-lifecycle + `builtin` provider + `psw engine start|stop|status`, verified offline (command mode on
-`ternary-bonsai-2-4b`, attach/auto-spawn, path-verified stop, resident-warm + `kill_on_exit` clean-exit).
-Next: §1.2 **Milestone B** — harness/tools (LLM-seam tool-calling + corpus grep + repair loop, `--mode`
-harness default).**
+lifecycle + `builtin` provider + `psw engine start|stop|status`, verified offline. §1.2 **Milestone B
+DONE**: harness/tools — LLM-seam tool-calling on `builtin`, `internal/tools` corpus search +
+nearest-match, `internal/harness` loop + provisional AST validator, `--mode harness|command|question`
+(harness default, graceful fallback). Verified offline on `ternary-bonsai-2-4b` (two queries accepted,
+unit tests reject `-Top` hallucination + unknown cmdlet).**
+Next: §1.2 **Milestone C** — full corpus runtime merge in Go (tier-2 name-only reflection + machine-state
+lines → per-machine cache), then **Milestone D** — `psw engine run --ttl` watchdog (E4).**
 Single plan of record. Measurement record: `REPORT_model_bench.md` (this repo) and
 `README_ptq1-avx2-windows.md` on the engine branch (`D:\Github\llama-prism`, branch `ptq1-cpu`).
 `TODO_local_bundle.md` is deleted — its verified facts and measurements are superseded by those two.
@@ -273,7 +276,7 @@ fast path; `auto`/default = the 4b model).
 | Milestone | Scope | Status |
 |---|---|---|
 | **A — Engine slice** | Config (`builtin` section) + `internal/engine` lifecycle (lock / discover / `Ensure` / `Stop` / `Status` / port-conflict / crash-restart) + `builtin` provider + `psw engine start\|stop\|status` subcommands + docs. **command mode on builtin works offline** (`psw -m builtin/ternary-bonsai-2-4b "..."`). Validates lifecycle + recognition + stop before any harness work. | **DONE** (verified offline: status/start/stop path-verified, auto-spawn + attach, command-mode query on `ternary-bonsai-2-4b`, TTL `last_active` refresh, resident-warm + `kill_on_exit` clean-exit) |
-| **B — Harness** | LLM seam tool-calling extension + corpus search (tier-1: grep the shipped `util/corpus/*.jsonl`) + `internal/harness` loop (search cap 3, repair cap 2, `submit_command`→`util/validate.ps1 -Json`, nearest-match rejection rendering, final-answer extraction) + `--mode` flag (harness default). **Default `psw "..."` works offline end-to-end** (the §1.4 "done when"). | NOT STARTED |
+| **B — Harness** | LLM seam tool-calling extension + corpus search (tier-1: grep the shipped `util/corpus/*.jsonl`) + `internal/harness` loop (search cap 3, repair cap 2, `submit_command`→validator, nearest-match rejection rendering, final-answer extraction) + `--mode` flag (harness default). **Default `psw "..."` works offline end-to-end** (the §1.4 "done when"). | **DONE** (tool-calling seam on `builtin`; `internal/tools` corpus search + nearest-match; `internal/harness` loop + provisional AST validator via `powershell.Analyze`; `--mode harness\|command\|question`, harness default w/ graceful fallback; `powershell.Analyze` PS5.1-safe `CommandElements`/`CommandParameterAst`; verified offline on `ternary-bonsai-2-4b`: `Get-Process ... WorkingSet64 ...` and `Get-ChildItem -File -Recurse \| Where-Object ... 100MB` accepted; unit tests reject `-Top` hallucination + unknown cmdlet with nearest-match) |
 | **C — Full corpus** | Corpus runtime merge in Go: tier-2 name-only reflection lines (local modules) + machine-state lines (drives/services) → per-machine cache in the config dir (port of `corpus_update.ps1` reflection). | NOT STARTED |
 | **D — TTL watchdog** | `psw engine run --ttl` request-refreshed TTL helper (E4). | NOT STARTED |
 

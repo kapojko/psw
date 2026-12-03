@@ -8,6 +8,7 @@ type Flags struct {
 	Question bool
 	Exec     bool
 	Verbose  bool
+	Mode     string // harness (default) | command | question
 }
 
 var flags Flags

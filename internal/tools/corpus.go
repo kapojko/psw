@@ -1,0 +1,166 @@
+package tools
+
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+)
+
+const maxResultLines = 20 // ~300 token cap (PLAN §1.3)
+
+// Param is a single parameter of a command.
+type Param struct {
+	Name        string   `json:"name"`
+	Type        string   `json:"type"`
+	Aliases     []string `json:"aliases"`
+	Common      bool     `json:"common"`
+	Description string   `json:"description"`
+}
+
+// Command is a command record from the corpus.
+type Command struct {
+	Name        string   `json:"name"`
+	Module      string   `json:"module"`
+	Description string   `json:"description"`
+	Aliases     []string `json:"aliases"`
+	Params      []Param  `json:"parameters"`
+}
+
+// Recipe is a canonical one-liner from the corpus.
+type Recipe struct {
+	ID      string `json:"id"`
+	Family  string `json:"family"`
+	Task    string `json:"task"`
+	Command string `json:"command"`
+}
+
+// CorpusIndex is the searchable knowledge base loaded from util/corpus.
+type CorpusIndex struct {
+	Commands []Command
+	Recipes  []Recipe
+	byName   map[string]Command
+}
+
+// LoadCorpus reads cmdlets.jsonl + recipes.jsonl from dir.
+func LoadCorpus(dir string) (*CorpusIndex, error) {
+	idx := &CorpusIndex{byName: map[string]Command{}}
+	if err := loadCommands(filepath.Join(dir, "cmdlets.jsonl"), idx); err != nil {
+		return nil, err
+	}
+	recPath := filepath.Join(dir, "recipes.jsonl")
+	if _, err := os.Stat(recPath); err == nil {
+		_ = loadRecipes(recPath, idx) // recipes are optional
+	}
+	return idx, nil
+}
+
+func loadCommands(path string, idx *CorpusIndex) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return fmt.Errorf("open corpus %s: %w", path, err)
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 1024*1024), 1024*1024)
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if line == "" {
+			continue
+		}
+		var c Command
+		if err := json.Unmarshal([]byte(line), &c); err != nil {
+			continue
+		}
+		idx.Commands = append(idx.Commands, c)
+		idx.byName[c.Name] = c
+	}
+	return sc.Err()
+}
+
+func loadRecipes(path string, idx *CorpusIndex) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 1024*1024), 1024*1024)
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if line == "" {
+			continue
+		}
+		var r Recipe
+		if err := json.Unmarshal([]byte(line), &r); err != nil {
+			continue
+		}
+		idx.Recipes = append(idx.Recipes, r)
+	}
+	return sc.Err()
+}
+
+// Search greps the corpus with a case-insensitive regex and returns plain-text
+// result lines (grep-style). A pattern matching exactly one command name
+// auto-expands with that command's parameter lines (collapsing "search index
+// -> read card" into one round-trip).
+func (c *CorpusIndex) Search(pattern string) string {
+	re, err := regexp.Compile("(?i)" + pattern)
+	if err != nil {
+		return "invalid pattern: " + err.Error()
+	}
+
+	var lines []string
+	seen := map[string]bool{}
+	add := func(s string) {
+		if !seen[s] {
+			seen[s] = true
+			lines = append(lines, s)
+		}
+	}
+
+	nameMatches := map[string]bool{}
+	for _, cmd := range c.Commands {
+		if re.MatchString(cmd.Name) {
+			nameMatches[cmd.Name] = true
+		}
+		if re.MatchString(cmd.Name) || re.MatchString(cmd.Description) {
+			add(fmt.Sprintf("%s [%s] — %s", cmd.Name, cmd.Module, cmd.Description))
+		}
+		for _, p := range cmd.Params {
+			if re.MatchString(p.Name) || (p.Description != "" && re.MatchString(p.Description)) {
+				add(fmt.Sprintf("%s -%s (%s): %s", cmd.Name, p.Name, p.Type, p.Description))
+			}
+		}
+	}
+	for _, r := range c.Recipes {
+		if re.MatchString(r.Task) || re.MatchString(r.Command) {
+			add(fmt.Sprintf("[recipe %s] %s", r.ID, r.Task))
+			add("    " + r.Command)
+		}
+	}
+
+	// Auto-expand: the pattern matched exactly one command name.
+	if len(nameMatches) == 1 {
+		for name := range nameMatches {
+			if cmd, ok := c.byName[name]; ok {
+				for _, p := range cmd.Params {
+					add(fmt.Sprintf("%s -%s (%s): %s", cmd.Name, p.Name, p.Type, p.Description))
+				}
+			}
+		}
+	}
+
+	if len(lines) == 0 {
+		return "no matches. Refine the pattern (a shorter substring or a cmdlet name)."
+	}
+	if len(lines) > maxResultLines {
+		more := len(lines) - maxResultLines
+		lines = lines[:maxResultLines]
+		lines = append(lines, fmt.Sprintf("[%d more matches — refine pattern]", more))
+	}
+	return strings.Join(lines, "\n")
+}

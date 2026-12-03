@@ -9,8 +9,12 @@ import (
 
 // Message represents a chat message
 type Message struct {
-	Role    string // "system", "user", "assistant"
+	Role    string // "system", "user", "assistant", "tool"
 	Content string
+	// Tool-calling fields (harness mode). Ignored by providers that do not
+	// implement ToolCallingClient.
+	ToolCalls  []ToolCall // assistant message that requested tools
+	ToolCallID string     // role="tool" result message: id of the call it answers
 }
 
 // Model represents an available model

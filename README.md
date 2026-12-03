@@ -42,7 +42,21 @@ psw [flags] [prompt...]
 - `-c, --copy` - Copy command to clipboard
 - `-q, --question` - General question mode (not PowerShell-specific)
 - `-m, --model string` - Override default model (format: `provider/model`)
+- `--mode string` - Operation mode: `harness` (default), `command`, or `question`
 - `-h, --help` - Show help
+
+### Modes
+
+psw has three operation modes (all providers):
+
+- **harness** (default) - the model *searches a built-in PowerShell knowledge base*, composes a command,
+  *submits* it, and the harness *validates* it (syntax + real cmdlets/parameters) and sends back problems to
+  fix. This is the most correct path; it is what psw uses by default.
+- **command** - the classic single-shot path: one LLM call returns `<command>` + `<explanation>` XML, no tools.
+- **question** - general Q&A, not PowerShell-specific (the old `-q`).
+
+Providers that cannot do tool-calling (OpenRouter, OpenAI-compatible, StepFun) automatically fall back to
+`command` mode with a note, so `--mode harness` never errors on them.
 
 ### Examples
 
@@ -113,9 +127,15 @@ port. Configure it in `%APPDATA%/psw/config.json`:
 - `kill_on_exit` - `false` (default, resident-warm: engine stays up ~`ttl_seconds` between calls) or
   `true` (clean-exit: psw stops the engine it started when it exits).
 
-Ask it: `psw -m builtin/ternary-bonsai-2-4b "<question>"` (command mode) or
-`psw -q -m builtin/ternary-bonsai-2-9b "<question>"`. psw auto-starts the engine on first use and
-attaches to it afterwards.
+Ask it (harness mode is the default, and the builtin provider supports it):
+
+```powershell
+psw -m builtin/ternary-bonsai-2-4b "show top 5 processes by memory"
+```
+
+The model searches the corpus, composes a command, submits it, and the harness validates it against real
+cmdlets/parameters before it is shown. Force the classic path with `--mode command`; general questions with
+`-q` (or `--mode question`). psw auto-starts the engine on first use and attaches to it afterwards.
 
 Manual control:
 
@@ -189,9 +209,14 @@ host*; and **OpenMP left on**, because `GGML_OPENMP=OFF` makes speculative decod
 
 ## How It Works
 
-1. Your question is combined with a system prompt optimized for PowerShell
-2. The prompt is sent to the configured LLM provider
-3. The response (PowerShell command + brief explanation) is displayed
+**Harness mode** (default): your question goes to the LLM with two tools. The model searches the bundled
+PowerShell knowledge base (`util/corpus`), composes a command, and calls `submit_command`. The harness
+validates the command (syntax parse + cmdlet/parameter existence against the corpus) and either delivers it
+or returns the problems so the model fixes and resubmits. The result (command + brief explanation) is
+shown; `-c` copies it, `-e` offers to run it.
+
+**Command / question modes**: your input is combined with a system prompt, sent to the configured provider,
+and the response (PowerShell command + brief explanation, or a plain answer) is displayed.
 
 ## License
 
