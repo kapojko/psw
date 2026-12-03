@@ -90,7 +90,9 @@ is **PowerShell 7** everywhere (PLAN decision D11); all verdicts run under `pwsh
 
 Subcommands:
 - **update** (default): reflects `Get-Command` (Cmdlet+Function) into `corpus/cmdlets.jsonl` —
-  **tier-1 whitelist only** (built-in Microsoft modules, 382 PS7-available commands): skeleton
+  **tier-1 whitelist only** (in-box Microsoft modules, 439 PS7-available commands after PLAN D12:
+  the pwsh-shipped ones plus `NetTCPIP`/`NetConnection`/`DnsClient`, listed in `Get-BuiltinFlag`):
+  skeleton
   records (names/types/aliases/module, common parameters marked + boilerplate) with empty
   description slots. Per-name re-lookup fills parameter metadata for not-yet-imported modules
   (bulk enumeration yields it empty) and drops stale-manifest phantoms unresolvable after
@@ -101,7 +103,10 @@ Subcommands:
   mechanical, offline.
 - **check**: unfilled counts by status/scope (built-in Microsoft vs all).
 - **validate**: mechanical gates on filled items — one-line/length text gates; every mentioned
-  cmdlet name (approved-verb tokens) and `-Parameter` mention must resolve against the skeleton;
+  cmdlet name (approved-verb tokens) and `-Parameter` mention must resolve against the skeleton
+  (parameter *names* only — aliases are not in the universe, so a correct `-Suffix` mention fails;
+  `WhatIf`/`Confirm` are `$RiskParams` for the text gate but still need descriptions for
+  completeness);
   static command checks via `util/validate.ps1 -Json`; sandboxed execution of safe examples
   (fresh dir per example, job timeout) and recipes (fixture → command → assert, exit-code gated).
   Execution safety is script-enforced: destructive-verb denylist (narrow safe exceptions incl.
@@ -120,7 +125,11 @@ Subcommands:
   problems or unfilled non-common parameter descriptions), `-IncludeNonBuiltin` (default scope: built-in Microsoft
   cmdlets), `-Thinking`, `-TimeoutSec`. Examples may carry a
   dev-time `fixture`. Status flow: `empty → filled → verified → reviewed` (reviewed is manual,
-  never overwritten). Token/cost accounting parsed from pi's json events (Strata-served models
+  never overwritten). The generated task text carries the two example-level traps found during the
+  fill: an example must not call a function it defines itself (the static gate reports it as an
+  unknown command), and examples of a cmdlet whose job is declaring an error (`Write-Error`) can
+  never execute under the sandbox's `$ErrorActionPreference = 'Stop'`, so they are `static_only`.
+  Token/cost accounting parsed from pi's json events (Strata-served models
   report reasoning inside `output`, `reasoning=0` means "not reported").
 
 `util/validate.ps1` exposes `Test-PswCommandText` and a `-Json` mode (one `{id,status,problems[]}`

@@ -131,13 +131,21 @@ function Write-JsonlAtomic {
 }
 # ---------------------------------------------------------------- reflection skeleton
 function Get-BuiltinFlag {
+    # Tier-1 whitelist (PLAN D12): the modules whose commands are curated and shipped.
+    # = the pwsh-shipped modules + the in-box Windows networking query modules. Deliberately NOT
+    # listed: NetAdapter (78 commands) and NetSecurity (106) - configuration/RDMA/QoS/firewall
+    # surfaces, rarely the answer to a "give me the command" question; they stay tier-2 (runtime
+    # name-only reflection lines). Promoting a module = add its name here, run `update`, then
+    # author the new empty cards.
     param([string]$ModuleName)
     if ($ModuleName -like 'Microsoft.PowerShell.*') { return $true }
-    return @('CimCmdlets', 'Microsoft.WSMan.Management', 'PSReadLine', 'PackageManagement', 'PowerShellGet', 'ThreadJob', 'PSDiagnostics') -contains $ModuleName
+    return @('CimCmdlets', 'Microsoft.WSMan.Management', 'PSReadLine', 'PackageManagement', 'PowerShellGet', 'ThreadJob', 'PSDiagnostics',
+        'NetTCPIP', 'NetConnection', 'DnsClient') -contains $ModuleName
 }
 
 function Get-MachineSkeleton {
-    # Tier-1 whitelist: only built-in Microsoft modules are curated/shipped (PLAN 1.1).
+    # Tier-1 whitelist (Get-BuiltinFlag, PLAN D12): pwsh-shipped modules plus the in-box Windows
+    # networking query modules are curated/shipped.
     # Everything else - exotic Windows modules, dev tools, profile/session functions, this
     # script's own functions - is excluded at the source. Runtime reflection covers local
     # modules with name-only lines (coverage fallback). Module-less junk (A:, oss, script
@@ -685,7 +693,9 @@ model will grep at runtime. Your output is frozen curated text shipped to other 
 - Parameter descriptions: what the parameter does and when to prefer it, <= 120 chars.
   Style example: "server-side wildcard filter, faster than -Include".
 - Mention ONLY real cmdlet names (Verb-Noun) and real parameter names of THIS cmdlet
-  (or common parameters). Invented names are rejected by a mechanical gate.
+  (or common parameters). Invented names are rejected by a mechanical gate, and so is a name
+  outside the curated index (e.g. a NetAdapter/NetSecurity cmdlet): prefer describing the
+  operation over naming an uncurated cmdlet.
 - Target PowerShell 7 (pwsh). Modern syntax is fine.
 - If a skeleton parameter does not exist in Windows PowerShell 5.1 (e.g. AsUTC, UnixTimeSeconds),
   start its description with "PowerShell 7 only:" (informational for readers on older systems).
@@ -698,6 +708,12 @@ model will grep at runtime. Your output is frozen curated text shipped to other 
   (except Set-Content/Set-Location/Set-Variable/Set-Item), New-* (except New-Item/New-Object/
   New-TimeSpan/New-Guid/New-Variable), and anything touching services/processes/registry.
   If the best example is inherently unsafe, set "static_only": true for it.
+- NEVER define your own helper function or alias inside an example and call it: every command
+  name in an example must be a real cmdlet, because the static gate resolves names against the
+  real cmdlet index (a self-defined function is rejected as "unknown command").
+- If THIS cmdlet's job is to declare an error (Write-Error and friends), its examples can never
+  execute: the sandbox runs with `$ErrorActionPreference = 'Stop'`, so the call terminates and is
+  scored as a failed execution. Mark every such example "static_only": true.
 - If an example needs input files, put their creation in the example's "fixture" field
   (script text, relative paths, New-Item/Set-Content). The command itself stays a clean
   idiomatic one-liner; examples without a fixture must work in an empty directory.
@@ -762,7 +778,8 @@ $($Seed.task)
 - Use only real cmdlets/parameters/properties (e.g. FileInfo.Length, never .Size;
   PSIsContainer, never PSIsDirectory; Get-Date .AddDays(-7), never -DayOffset).
 - explanation: one line, <= 200 chars, says what the recipe does and the key idiom.
-  Mention only real cmdlet/parameter names.
+  Mention only real cmdlet/parameter names, and only cmdlets from the curated index - naming an
+  uncurated cmdlet (a NetAdapter/NetSecurity one, say) fails the text gate even though it exists.
 $staticNote
 
 ## Output contract
