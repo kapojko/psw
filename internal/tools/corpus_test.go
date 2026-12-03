@@ -1,6 +1,8 @@
 package tools
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -59,6 +61,39 @@ func TestSearchNoMatch(t *testing.T) {
 	out := idx.Search("zzz-no-such-cmdlet-xyz")
 	if !strings.Contains(out, "no matches") {
 		t.Errorf("expected no-match message, got: %q", out)
+	}
+}
+
+func TestSearchMachineLines(t *testing.T) {
+	idx, _ := LoadCorpus(testCorpusDir)
+	idx.AttachMachineLines([]string{
+		"module Pester 3.4.0 — installed",
+		"service Spooler — Print Spooler (use Get-Service -Name)",
+	})
+	out := idx.Search("Pester")
+	if !strings.Contains(out, "module Pester 3.4.0 — installed") {
+		t.Errorf("search Pester did not return the machine line: %q", out)
+	}
+	out = idx.Search("spooler")
+	if !strings.Contains(out, "service Spooler — Print Spooler (use Get-Service -Name)") {
+		t.Errorf("search spooler did not return the service line: %q", out)
+	}
+}
+
+func TestLoadMachineStateLines(t *testing.T) {
+	// Missing file is not an error (no cache yet).
+	lines, err := LoadMachineStateLines("../../util/corpus/no-such-file.jsonl")
+	if err != nil || lines != nil {
+		t.Fatalf("expected nil, nil for missing file; got %v, %v", lines, err)
+	}
+	p := filepath.Join(t.TempDir(), "m.jsonl")
+	os.WriteFile(p, []byte("module A 1.0 — installed\nservice S — S\n\n"), 0600)
+	lines, err = LoadMachineStateLines(p)
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if len(lines) != 2 {
+		t.Fatalf("expected 2 lines, got %d: %v", len(lines), lines)
 	}
 }
 

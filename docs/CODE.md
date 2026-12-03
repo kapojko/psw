@@ -40,6 +40,8 @@ psw/
 │   │   ├── syntax.go         # Syntax validation via Parser API
 │   │   ├── analyze.go        # AST-based command/param extraction (validator foundation)
 │   │   ├── env.go            # EnvironmentBlock: PS version/edition + OS for the harness prompt
+│   │   ├── machine.go        # Machine-state reflection + per-machine cache (D13 machine knowledge)
+│   │   ├── reflect.go        # ReflectCommands: lazy per-name Get-Command fallback (D13)
 │   │   └── execute.go        # Command execution with output streaming
 │   └── prompt/               # Prompt construction
 │       └── system.go         # System prompt and message building
@@ -105,12 +107,12 @@ LLM client abstraction:
 ### internal/harness
 Harness mode (PLAN §1.3/§1.4) - the tool-calling loop that produces a validated command:
 - **harness.go**: `Run(ctx, client, model, request, Options)` drives `search -> compose -> submit_command -> (repair)`. Owns the conversation history, executes the two tools, enforces the search (3) and repair (2) caps and the round cap (8). Returns a `Result` (command, explanation, accepted, problems, counts, fallback flag). The system prompt is the fully procedural §1.3 prompt + a short environment block.
-- **validator.go**: `ValidateCommand(command, idx)` is the provisional validator - runs `powershell.Analyze` (AST) and checks syntax + cmdlet existence + parameter existence against the corpus universe, each with a nearest-match suggestion. The corpus (not a hardcoded list) is the universe; single-word / `$`-prefixed tokens are skipped to avoid false positives. (PLAN D13: a lazy machine-wide fallback for names outside the tier-1 baseline lands in Milestone C, so correct commands using installed-module cmdlets are not false-rejected.)
+- **validator.go**: `ValidateCommand(command, idx)` is the provisional validator - runs `powershell.Analyze` (AST) and checks syntax + cmdlet existence + parameter existence against the corpus universe, each with a nearest-match suggestion. The corpus (not a hardcoded list) is the universe; single-word / `$`-prefixed tokens are skipped to avoid false positives. `ValidateCommandWithResolver(command, idx, resolver)` adds the PLAN D13 lazy fallback: names missing from the tier-1 corpus are batched to a `CommandResolver` (one call per submit); resolved names are accepted with their parameters checked against the reflected metadata, unresolvable names degrade to a plain "Unknown command" (no nearest-match for tier-2 names). `ValidateCommand` = the same function with a nil resolver (old behavior, used by unit tests).
 
 ### internal/tools
 Tool definitions + the searchable corpus (PLAN §1.3):
 - **tools.go**: `Definitions()` returns the two frozen tool schemas (`search`, `submit_command`); `LocateCorpusDir()` finds `util/corpus` (exe-dir then CWD).
-- **corpus.go**: `CorpusIndex` (commands + recipes + by-name map), `LoadCorpus(dir)` (reads the JSONL), and `Search(pattern)` - case-insensitive regex grep over command names/descriptions/parameters/recipes with single-cmdlet auto-expand and a 20-line (~300 token) cap.
+- **corpus.go**: `CorpusIndex` (commands + recipes + by-name map + `MachineLines`), `LoadCorpus(dir)` (reads the JSONL), `AttachMachineLines` / `LoadMachineStateLines` (the per-machine D13 cache lines), and `Search(pattern)` - case-insensitive regex grep over command names/descriptions/parameters/recipes/machine lines with single-cmdlet auto-expand and a shared 20-line (~300 token) cap.
 - **index.go**: lookup + nearest-match helpers (`FindCommand`, `HasParam`, `ClosestCommands`, `ClosestParams`) and the Levenshtein distance used for "closest" suggestions.
 
 ### internal/engine
@@ -128,6 +130,8 @@ PowerShell interaction utilities — syntax validation and command execution. Al
 - **syntax.go**: Validates PowerShell command syntax using `[System.Management.Automation.Language.Parser]::ParseInput()` without executing scripts
 - **analyze.go**: `Analyze(command)` parses the command with the Parser API and returns `{syntax, syntax_errors, commands[{name, params}]}`. Uses `CommandAst.CommandElements` + `CommandParameterAst` (works in Windows PowerShell 5.1 and PS7 - `GetCommandElement()` is PS7-only, keeping the fallback path working) and reads stdout via `.Output()` so error text can never corrupt the JSON. Feeds the harness validator.
 - **env.go**: `EnvironmentBlock()` returns a short (~15 token) "PS version/edition; OS" string for the harness system prompt, probed from the resolved shell (the engine that will actually execute the command)
+- **machine.go** (PLAN D13 machine knowledge): `ReflectMachineState()` reflects installed modules (deduped, highest version), filesystem drives and services in ONE shell call; `EnsureMachineStateFile()` caches the record at `%APPDATA%/psw/index/machine-state.json`, rebuilding only when missing or older than 7 days (fresh files are read without a shell spawn); `MachineStateLines()` renders plain searchable lines (`module Pester 3.4.0 — installed`, `drive C: NTFS …`, `service Spooler — … (use Get-Service -Name)` — services keyed on the invariant `Name`, never the localized display name), excluding modules already covered by the tier-1 corpus baseline.
+- **reflect.go** (PLAN D13 lazy validator fallback): `ReflectCommands(names)` resolves names missing from the tier-1 corpus with a targeted per-name `Get-Command` in ONE shell process (PS7 discovers not-yet-imported module cmdlets). Returns existence + parameters with aliases; unresolvable names are simply absent. These names are never part of the searchable corpus.
 - **execute.go**: Executes PowerShell commands with real-time output streaming to host console, under the resolved shell
 
 ### internal/prompt
@@ -229,6 +233,17 @@ LLM picks a tool:
   problems).
 - The provisional validator checks syntax + cmdlet existence + parameter
   existence with nearest-match suggestions (the REPORT §8 failure families).
+- **Machine knowledge (PLAN D13, split indexes)**: before the loop, `Run`
+  loads the per-machine state cache (`powershell.EnsureMachineStateFile`,
+  `%APPDATA%/psw/index/machine-state.json`, 7-day TTL) and appends its
+  searchable lines (installed modules beyond tier-1, drives, services)
+  to the corpus under the same search hit cap — best-effort, a reflection
+  failure degrades to the shipped baseline. On submit, names outside the
+  tier-1 corpus go through the lazy resolver (`powershell.ReflectCommands`,
+  one batched pwsh call, cached per run): a cmdlet from an installed module
+  (e.g. `Get-Printer`) is accepted and its parameters are checked against
+  the reflected metadata, so correct commands using module cmdlets are
+  never false-rejected. Tier-2 names are never grepped.
 - Non-tool providers (openrouter/openai-compatible/stepfun) cannot run the loop,
   so `psw` warns and falls back to `command` mode.
 

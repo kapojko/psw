@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/kapojko/psw/internal/llm"
+	"github.com/kapojko/psw/internal/powershell"
 	"github.com/kapojko/psw/internal/tools"
 )
 
@@ -44,6 +45,10 @@ type Options struct {
 	EnvBlock    string
 	MaxSearches int
 	MaxRepairs  int
+	// Resolver lazily resolves command names outside the tier-1 corpus
+	// (PLAN D13). When nil, the harness reflects them on the machine via
+	// powershell.ReflectCommands (batched, cached per run).
+	Resolver CommandResolver
 }
 
 // Run drives the search -> compose -> submit -> repair loop to completion.
@@ -69,6 +74,55 @@ func Run(ctx context.Context, client llm.ToolCallingClient, model, userRequest s
 	maxRepairs := opts.MaxRepairs
 	if maxRepairs <= 0 {
 		maxRepairs = 2
+	}
+
+	// Machine knowledge (PLAN D13): per-machine state lines (installed
+	// modules, drives, services) join the searchable baseline under the
+	// same hit cap. Best-effort — a reflection failure degrades to the
+	// shipped baseline, never to a failed run.
+	if ms, merr := powershell.EnsureMachineStateFile(); merr == nil {
+		exclude := map[string]bool{}
+		for _, c := range idx.Commands {
+			exclude[strings.ToLower(c.Module)] = true
+		}
+		idx.AttachMachineLines(powershell.MachineStateLines(ms, exclude))
+	}
+
+	// Lazy tier-2 validator fallback (PLAN D13), cached per run so repair
+	// rounds do not re-reflect the same names.
+	resolver := opts.Resolver
+	if resolver == nil {
+		cache := map[string]tools.Command{}
+		resolver = func(names []string) map[string]tools.Command {
+			todo := make([]string, 0, len(names))
+			for _, n := range names {
+				if _, ok := cache[n]; !ok {
+					todo = append(todo, n)
+				}
+			}
+			if len(todo) > 0 {
+					if refl, rerr := powershell.ReflectCommands(todo); rerr == nil {
+						for _, n := range todo {
+							rc, ok := refl[strings.ToLower(n)]
+							if !ok {
+								continue
+							}
+							cmds := make([]tools.Param, 0, len(rc.Params))
+							for _, p := range rc.Params {
+								cmds = append(cmds, tools.Param{Name: p.Name, Aliases: p.Aliases})
+							}
+							cache[n] = tools.Command{Name: rc.Name, Params: cmds}
+						}
+					}
+				}
+			out := make(map[string]tools.Command, len(names))
+			for _, n := range names {
+				if c, ok := cache[n]; ok {
+					out[n] = c
+				}
+			}
+			return out
+		}
 	}
 
 	sys := baseSystemPrompt
@@ -103,7 +157,7 @@ func Run(ctx context.Context, client llm.ToolCallingClient, model, userRequest s
 				return finish(lastCommand, lastExplain, lastProblems, searches, repairs), nil
 			}
 			cmd := strings.TrimSpace(resp.Content)
-			problems := ValidateCommand(cmd, idx)
+			problems := ValidateCommandWithResolver(cmd, idx, resolver)
 			return &Result{Command: cmd, Explanation: resp.Content, Accepted: len(problems) == 0, Problems: problems, Searches: searches, Repairs: repairs, Fallback: len(problems) > 0}, nil
 		}
 
@@ -136,7 +190,7 @@ func Run(ctx context.Context, client llm.ToolCallingClient, model, userRequest s
 				}
 				sawSubmit = true
 				lastCommand, lastExplain = args.Command, args.Explanation
-				problems := ValidateCommand(args.Command, idx)
+				problems := ValidateCommandWithResolver(args.Command, idx, resolver)
 				lastProblems = problems
 				if len(problems) == 0 {
 					messages = append(messages, llm.Message{Role: "tool", ToolCallID: tc.ID, Content: "OK: command accepted."})

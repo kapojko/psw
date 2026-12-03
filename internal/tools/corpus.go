@@ -42,7 +42,36 @@ type Recipe struct {
 type CorpusIndex struct {
 	Commands []Command
 	Recipes  []Recipe
-	byName   map[string]Command
+	// MachineLines are the small per-machine searchable lines (installed
+	// modules, drives, services — PLAN D13 machine-state cache). They share
+	// the same grep hit budget as the baseline.
+	MachineLines []string
+	byName       map[string]Command
+}
+
+// AttachMachineLines sets the per-machine searchable lines (idempotent).
+func (c *CorpusIndex) AttachMachineLines(lines []string) {
+	c.MachineLines = lines
+}
+
+// LoadMachineStateLines reads one machine-state line per file line from
+// path (PLAN D13). A missing file is not an error: the machine simply has
+// no cache yet, and the baseline corpus alone is a valid search universe.
+func LoadMachineStateLines(path string) ([]string, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	var lines []string
+	for _, l := range strings.Split(string(data), "\n") {
+		if l = strings.TrimSpace(l); l != "" {
+			lines = append(lines, l)
+		}
+	}
+	return lines, nil
 }
 
 // LoadCorpus reads cmdlets.jsonl + recipes.jsonl from dir.
@@ -140,6 +169,11 @@ func (c *CorpusIndex) Search(pattern string) string {
 		if re.MatchString(r.Task) || re.MatchString(r.Command) {
 			add(fmt.Sprintf("[recipe %s] %s", r.ID, r.Task))
 			add("    " + r.Command)
+		}
+	}
+	for _, l := range c.MachineLines {
+		if re.MatchString(l) {
+			add(l)
 		}
 	}
 
