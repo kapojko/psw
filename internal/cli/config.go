@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/kapojko/psw/internal/config"
+	"github.com/kapojko/psw/internal/engine"
 	"github.com/kapojko/psw/internal/llm"
 )
 
@@ -45,7 +46,12 @@ func RunConfig() error {
 		return err
 	}
 
-	// Step 4: Default model selection
+	// Step 4: Builtin (local offline engine) config
+	if err := configureBuiltin(cfg); err != nil {
+		return err
+	}
+
+	// Step 5: Default model selection
 	if err := configureDefaultModel(cfg); err != nil {
 		return err
 	}
@@ -256,8 +262,170 @@ func configureStepFun(cfg *config.Config) error {
 	return nil
 }
 
+// configureBuiltin manages the builtin (local offline engine) provider
+// core settings: enabled, model_dir, model. Advanced fields (port, ttl,
+// kill_on_exit, threads, extra_args, engine_dir) stay hand-editable in
+// config.json.
+func configureBuiltin(cfg *config.Config) error {
+	bc := cfg.Providers.Builtin
+	fmt.Println("4. Builtin Setup (local offline engine)")
+	fmt.Println()
+
+	if bc.IsEnabled() {
+		fmt.Println("   Current state:     Enabled")
+		fmt.Printf("   Current model dir: %s\n", displayBuiltinModelDir(bc.ModelDir))
+		fmt.Printf("   Current model:     %s\n", bc.GetModel())
+	} else {
+		fmt.Println("   Current state:     Disabled")
+	}
+
+	fmt.Println("   Options:")
+	fmt.Println("   [1] Enable and configure")
+	fmt.Println("   [2] Disable provider")
+	fmt.Println("   [3] Keep current (press ENTER)")
+
+	choice, err := readChoiceOrKeep(1, 3, 3)
+	if err != nil {
+		return err
+	}
+
+	switch choice {
+	case 1:
+		if err := configureBuiltinDetails(bc); err != nil {
+			return err
+		}
+		bc.Enabled = true
+	case 2:
+		// Keep dir/model fields for convenience; only disable.
+		bc.Enabled = false
+	case 3:
+		// Keep current
+	}
+
+	fmt.Println()
+	return nil
+}
+
+// displayBuiltinModelDir renders the effective model dir for display
+// (an unset model_dir falls back to the per-user default dir).
+func displayBuiltinModelDir(modelDir string) string {
+	if modelDir == "" {
+		if d, err := engine.DefaultModelDir(); err == nil {
+			return "default (" + d + ")"
+		}
+		return "default"
+	}
+	return modelDir
+}
+
+// configureBuiltinDetails prompts for model_dir and model selection.
+// A missing dir / absent model files are warned about but never block
+// saving (the user may configure before downloading models).
+func configureBuiltinDetails(bc *config.BuiltinConfig) error {
+	defaultDir, derr := engine.DefaultModelDir()
+	if derr != nil {
+		defaultDir = ""
+	}
+
+	fmt.Print("   Enter model dir (ENTER to keep " + displayBuiltinModelDir(bc.ModelDir) + "): ")
+	line, err := readLine()
+	if err != nil {
+		return err
+	}
+	if line != "" {
+		bc.ModelDir = line
+	}
+
+	// Effective dir for the filesystem scan.
+	effDir := bc.ModelDir
+	if effDir == "" {
+		effDir = defaultDir
+	}
+
+	// Discover which supported models are present (filesystem scan only,
+	// never starts the engine).
+	var found []engine.SupportedModel
+	for i := range engine.SupportedModels {
+		m := engine.SupportedModels[i]
+		if _, _, err := engine.DiscoverModel(effDir, m.ID); err == nil {
+			found = append(found, m)
+		}
+	}
+
+	// Build the numbered choices: auto, each present model id, explicit path.
+	opts := []string{"auto (smallest model present)"}
+	for _, m := range found {
+		opts = append(opts, m.ID)
+	}
+	pathOpt := len(opts) + 1 // index of the "explicit path" option
+	opts = append(opts, "Enter explicit .gguf path...")
+
+	fmt.Println()
+	if len(found) == 0 {
+		fmt.Printf("   Warning: no supported models found under %s\n", effDir)
+		fmt.Printf("   Expected files: %s\n", supportedModelBasenames())
+		fmt.Println("   The provider is saved anyway, but the engine cannot start until a model file is present.")
+	}
+	fmt.Println("   Model selection:")
+	for i, o := range opts {
+		fmt.Printf("   [%d] %s\n", i+1, o)
+	}
+
+	// Default: keep the current selection if listed, else "auto".
+	def := 1
+	for i, o := range opts {
+		label := o
+		if label == "auto (smallest model present)" {
+			label = "auto"
+		} else if label == "Enter explicit .gguf path..." {
+			continue
+		}
+		if label == bc.GetModel() {
+			def = i + 1
+			break
+		}
+	}
+
+	choice, err := readChoiceOrKeep(1, len(opts), def)
+	if err != nil {
+		return err
+	}
+
+	switch {
+	case choice == pathOpt:
+		fmt.Print("   Enter path to .gguf file: ")
+		path, err := readLine()
+		if err != nil {
+			return err
+		}
+		path = strings.TrimSpace(path)
+		if path == "" {
+			return fmt.Errorf("path cannot be empty")
+		}
+		if _, statErr := os.Stat(path); statErr != nil {
+			fmt.Printf("   Warning: file not found: %s\n", path)
+		}
+		bc.Model = path
+	case choice == 1:
+		bc.Model = config.BuiltinModelAuto
+	default:
+		bc.Model = opts[choice-1] // a model id
+	}
+	fmt.Printf("   Model: %s\n", bc.Model)
+	return nil
+}
+
+// supportedModelBasenames lists the GGUF basenames the engine knows about.
+func supportedModelBasenames() string {
+	names := make([]string, len(engine.SupportedModels))
+	for i := range engine.SupportedModels {
+		names[i] = engine.SupportedModels[i].Basename
+	}
+	return strings.Join(names, ", ")
+}
+
 func configureDefaultModel(cfg *config.Config) error {
-	fmt.Println("4. Default Model Selection")
+	fmt.Println("5. Default Model Selection")
 	fmt.Println("   Fetching available models...")
 
 	ctx := context.Background()
@@ -341,6 +509,17 @@ func fetchAvailableModels(ctx context.Context, cfg *config.Config) ([]llm.Model,
 			fmt.Printf("   Warning: StepFun provider not available: %v\n", err)
 		} else {
 			allModels = append(allModels, models...)
+		}
+	}
+
+	// Builtin provider: filesystem scan of model_dir only - never starts
+	// the engine during setup.
+	if bc := cfg.Providers.Builtin; bc != nil && bc.IsEnabled() {
+		for i := range engine.SupportedModels {
+			id := engine.SupportedModels[i].ID
+			if _, _, err := engine.DiscoverModel(bc.ModelDir, id); err == nil {
+				allModels = append(allModels, llm.Model{ID: id, DisplayName: id, Provider: config.ProviderBuiltin})
+			}
 		}
 	}
 

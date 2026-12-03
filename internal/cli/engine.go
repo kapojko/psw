@@ -22,7 +22,7 @@ func loadBuiltinEngine(verbose bool) (*engine.Engine, *config.Config, error) {
 	}
 	bc := cfg.Providers.Builtin
 	if bc == nil || !bc.IsEnabled() {
-		return nil, nil, fmt.Errorf("builtin provider is not enabled. Set builtin.enabled=true and builtin.model_dir in config (or run 'psw -s')")
+		return nil, nil, fmt.Errorf("builtin provider is not enabled. Set builtin.enabled=true and builtin.model_dir in config (or run 'psw -s' to configure it interactively)")
 	}
 	eng, err := engine.New(bc, verbose)
 	if err != nil {
