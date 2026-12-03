@@ -97,8 +97,12 @@ just repeat `author -Limit 50 ...` — it is **abort-safe and resumable** (see b
 
 Status flow: **`empty → filled → verified → reviewed`**. `filled` = LLM output merged;
 `verified` = all mechanical gates passed; `reviewed` = human spot-review (set manually;
-`author` never overwrites it). All files are UTF-8 with BOM (PS 5.1 reads them correctly),
-written atomically (`.tmp` + move), sorted by name for diffability.
+`author` never overwrites it). `cmdlets.jsonl` and `recipes.jsonl` are UTF-8 **with** BOM (PS 5.1
+reads them correctly), written atomically (`.tmp` + move) and sorted by name for diffability;
+`author_log.jsonl` (append-only) and `recipe_seeds.jsonl` carry no BOM. Line endings are pinned in
+`.gitattributes`: LF in the index, **CRLF in the worktree** for `util/corpus/*.jsonl` (what
+`[IO.File]::WriteAllLines` produces on every run) and for `*.ps1` — so a clone on any machine sees
+the same bytes and no `core.autocrlf` warning.
 
 ## Mechanical gates (no LLM in the scoring loop)
 
