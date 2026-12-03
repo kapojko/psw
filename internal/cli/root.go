@@ -54,6 +54,8 @@ Examples:
 	// Add --help flag for compatibility
 	cmd.Flags().BoolP("help", "h", false, "Help for psw")
 
+	cmd.AddCommand(newEngineCommand())
+
 	return cmd
 }
 
@@ -121,6 +123,18 @@ func runRoot(cmd *cobra.Command, args []string) error {
 	client, err := llm.NewClient(providerCfg, cfg.Proxy, flags.Verbose)
 	if err != nil {
 		return fmt.Errorf("failed to create LLM client: %w", err)
+	}
+
+	// Clean-exit lifecycle for the builtin engine (PLAN §1.2 E2): if this run
+	// started the engine and kill_on_exit is set, stop it when psw exits.
+	if bc, ok := providerCfg.(*config.BuiltinConfig); ok && bc.KillOnExit {
+		if tc, ok := client.(interface{ Teardown() error }); ok {
+			defer func() {
+				if terr := tc.Teardown(); terr != nil && flags.Verbose {
+					log.Printf("[DEBUG] builtin engine teardown: %v", terr)
+				}
+			}()
+		}
 	}
 
 	// Build messages based on mode

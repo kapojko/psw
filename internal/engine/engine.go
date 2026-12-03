@@ -1,0 +1,297 @@
+package engine
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/kapojko/psw/internal/config"
+)
+
+// Endpoint describes a running engine endpoint.
+type Endpoint struct {
+	BaseURL string // http://127.0.0.1:<port>/v1
+	Port    int
+	ModelID string
+	PID     int
+}
+
+// EnsureResult is returned by Ensure.
+type EnsureResult struct {
+	Endpoint    *Endpoint
+	StartedByUs bool // true if this call spawned the engine
+}
+
+// Engine manages the lifecycle of a single builtin llama-server.
+type Engine struct {
+	cfg     *config.BuiltinConfig
+	exePath string
+	exeDir  string
+	port    int
+	log     *log.Logger
+}
+
+// New creates an Engine from a builtin provider config. The engine binary is
+// located in cfg.EngineDir, or (when unset) in <psw.exe dir>/engine/win-x64-cpu.
+func New(cfg *config.BuiltinConfig, verbose bool) (*Engine, error) {
+	var base string
+	switch {
+	case cfg.EngineDir != "":
+		base = cfg.EngineDir
+	default:
+		if exe, err := os.Executable(); err == nil {
+			base = filepath.Join(filepath.Dir(exe), "engine", "win-x64-cpu")
+		} else {
+			base = filepath.Join("engine", "win-x64-cpu")
+		}
+	}
+	exePath, err := FindEngineExe(base)
+	if err != nil {
+		return nil, err
+	}
+	var l *log.Logger
+	if verbose {
+		l = log.New(os.Stderr, "[engine] ", log.LstdFlags)
+	} else {
+		l = log.New(io.Discard, "", 0)
+	}
+	return &Engine{
+		cfg:     cfg,
+		exePath: exePath,
+		exeDir:  filepath.Dir(exePath),
+		port:    cfg.GetPort(),
+		log:     l,
+	}, nil
+}
+
+// Ensure makes sure the requested model is running on the builtin engine and
+// returns its endpoint. If a different supported model is already loaded it is
+// stopped and the requested one started (the engine is single-model).
+func (e *Engine) Ensure(ctx context.Context, modelSel string) (*EnsureResult, error) {
+	modelID, modelPath, err := DiscoverModel(e.cfg.ModelDir, modelSel)
+	if err != nil {
+		return nil, err
+	}
+
+	if lock, exists, err := readLock(); err == nil && exists {
+		path, alive := processPath(lock.PID)
+		ours := alive && samePath(path, lock.EngineExe)
+		if ours {
+			if samePath(lock.EngineExe, e.exePath) && lock.ModelID == modelID && healthOK(lock.Port) {
+				e.log.Printf("attaching to running engine pid=%d model=%s port=%d", lock.PID, lock.ModelID, lock.Port)
+				return &EnsureResult{Endpoint: &Endpoint{
+					BaseURL: baseURL(lock.Port), Port: lock.Port, ModelID: lock.ModelID, PID: lock.PID,
+				}}, nil
+			}
+			// Wrong model, different exe, or unhealthy: stop the engine we recorded.
+			e.log.Printf("stopping recorded engine pid=%d model=%s before starting %s", lock.PID, lock.ModelID, modelID)
+			if terr := terminate(lock.PID); terr != nil {
+				e.log.Printf("terminate pid=%d: %v", lock.PID, terr)
+			}
+			waitProcessGone(lock.PID)
+			_ = removeLock()
+		} else {
+			e.log.Printf("removing stale engine lock (pid=%d alive=%v path=%q)", lock.PID, alive, path)
+			_ = removeLock()
+		}
+	}
+
+	// A foreign server already answering on our port would make the spawn fail
+	// confusingly; report it clearly.
+	if healthOK(e.port) {
+		return nil, fmt.Errorf("port %d already serves an OpenAI-compatible endpoint (another llama-server?). Set builtin.port to a free port or stop that server", e.port)
+	}
+
+	return e.start(modelID, modelPath)
+}
+
+func (e *Engine) start(modelID, modelPath string) (*EnsureResult, error) {
+	args := e.buildArgs(modelPath)
+	e.log.Printf("starting engine: %s %s", e.exePath, strings.Join(args, " "))
+
+	logFile, err := e.openLogFile()
+	if err != nil {
+		return nil, fmt.Errorf("open engine log: %w", err)
+	}
+	logPath := e.logFilePath()
+
+	cmd := exec.Command(e.exePath, args...)
+	cmd.Dir = e.exeDir
+	cmd.Stdout = logFile
+	cmd.Stderr = logFile
+	// On Windows a child is not killed when its parent exits, so the engine
+	// survives psw exiting (resident-warm default). Clean-exit mode terminates
+	// it explicitly via Teardown instead.
+	if err := cmd.Start(); err != nil {
+		logFile.Close()
+		return nil, fmt.Errorf("start engine: %w (last lines in %s)", err, logPath)
+	}
+	pid := cmd.Process.Pid
+	now := time.Now()
+	lock := &Lock{
+		PID: pid, Port: e.port, ModelID: modelID, ModelFile: modelPath,
+		EngineExe: e.exePath, StartedAt: now, LastActive: now,
+	}
+	if err := writeLock(lock); err != nil {
+		_ = terminate(pid)
+		logFile.Close()
+		return nil, fmt.Errorf("write engine lock: %w", err)
+	}
+
+	if err := e.waitReady(e.port, pid); err != nil {
+		_ = terminate(pid)
+		_ = removeLock()
+		logFile.Close()
+		return nil, err
+	}
+	logFile.Close()
+
+	e.log.Printf("engine ready: %s (pid=%d model=%s)", baseURL(e.port), pid, modelID)
+	return &EnsureResult{
+		Endpoint:    &Endpoint{BaseURL: baseURL(e.port), Port: e.port, ModelID: modelID, PID: pid},
+		StartedByUs: true,
+	}, nil
+}
+
+// Stop terminates the builtin engine recorded in the lock, verifying its
+// executable path before killing (PLAN §1.2 E3). It is a no-op when no engine
+// is recorded.
+func (e *Engine) Stop() error {
+	lock, exists, err := readLock()
+	if err != nil {
+		return err
+	}
+	if !exists {
+		return nil
+	}
+	path, alive := processPath(lock.PID)
+	if alive && samePath(path, lock.EngineExe) {
+		if err := terminate(lock.PID); err != nil {
+			_ = removeLock()
+			return err
+		}
+		waitProcessGone(lock.PID)
+	}
+	return removeLock()
+}
+
+// StatusInfo is a snapshot of the engine's state.
+type StatusInfo struct {
+	Running    bool
+	PID        int
+	Port       int
+	ModelID    string
+	ModelFile  string
+	EngineExe  string
+	StartedAt  time.Time
+	LastActive time.Time
+	HealthOK   bool
+}
+
+// Status reports the current engine state.
+func (e *Engine) Status() (*StatusInfo, error) {
+	lock, exists, err := readLock()
+	if err != nil {
+		return nil, err
+	}
+	if !exists {
+		return &StatusInfo{}, nil
+	}
+	path, alive := processPath(lock.PID)
+	return &StatusInfo{
+		Running:    alive && samePath(path, lock.EngineExe),
+		PID:        lock.PID,
+		Port:       lock.Port,
+		ModelID:    lock.ModelID,
+		ModelFile:  lock.ModelFile,
+		EngineExe:  lock.EngineExe,
+		StartedAt:  lock.StartedAt,
+		LastActive: lock.LastActive,
+		HealthOK:   alive && healthOK(lock.Port),
+	}, nil
+}
+
+// MarkActive refreshes the lock's last_active timestamp for TTL accounting.
+func (e *Engine) MarkActive() error {
+	lock, exists, err := readLock()
+	if err != nil || !exists {
+		return err
+	}
+	lock.LastActive = time.Now()
+	return writeLock(lock)
+}
+
+func (e *Engine) buildArgs(modelPath string) []string {
+	args := []string{
+		"-m", modelPath,
+		"--jinja",
+		"-c", "4096",
+		"-np", "1",
+		"--port", strconv.Itoa(e.port),
+	}
+	if e.cfg.Threads > 0 {
+		args = append(args, "-t", strconv.Itoa(e.cfg.Threads))
+	}
+	args = append(args, e.cfg.ExtraArgs...)
+	return args
+}
+
+func (e *Engine) waitReady(port, pid int) error {
+	deadline := time.Now().Add(5 * time.Minute)
+	for time.Now().Before(deadline) {
+		if !processAlive(pid) {
+			return fmt.Errorf("engine process exited before becoming ready; see %s", e.logFilePath())
+		}
+		if healthOK(port) {
+			return nil
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	return fmt.Errorf("timed out waiting for engine on port %d to become ready", port)
+}
+
+func (e *Engine) logFilePath() string {
+	dir, err := config.GetConfigDir()
+	if err != nil {
+		return filepath.Join(os.TempDir(), "psw-engine.log")
+	}
+	return filepath.Join(dir, "engine.log")
+}
+
+func (e *Engine) openLogFile() (*os.File, error) {
+	if err := config.EnsureConfigDir(); err != nil {
+		return nil, err
+	}
+	return os.OpenFile(e.logFilePath(), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
+}
+
+func baseURL(port int) string {
+	return fmt.Sprintf("http://127.0.0.1:%d/v1", port)
+}
+
+func healthOK(port int) bool {
+	client := &http.Client{Timeout: 2 * time.Second}
+	resp, err := client.Get(fmt.Sprintf("http://127.0.0.1:%d/health", port))
+	if err != nil {
+		return false
+	}
+	resp.Body.Close()
+	return resp.StatusCode >= 200 && resp.StatusCode < 300
+}
+
+func waitProcessGone(pid int) {
+	for i := 0; i < 40; i++ {
+		if !processAlive(pid) {
+			return
+		}
+		time.Sleep(150 * time.Millisecond)
+	}
+}

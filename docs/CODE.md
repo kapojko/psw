@@ -10,16 +10,23 @@ psw/
 │   │   ├── flags.go          # Flag definitions
 │   │   ├── config.go         # Interactive configuration wizard
 │   │   ├── clipboard.go      # Clipboard functionality
+│   │   ├── engine.go         # 'psw engine <start|stop|status>' subcommand
 │   │   └── root.go           # Root command and execution logic
 │   ├── config/               # Configuration management
 │   │   ├── config.go         # Config struct, load/save
 │   │   ├── providers.go      # Provider types and configuration
 │   │   └── paths.go          # Config file path resolution
 │   ├── llm/                  # LLM client implementations
-│   │   ├── client.go         # Client interface definition
+│   │   ├── client.go         # Client interface + NewClient factory
 │   │   ├── openrouter.go     # OpenRouter provider
 │   │   ├── openai-compatible.go  # OpenAI Compatible provider
-│   │   └── stepfun.go        # StepFun provider
+│   │   ├── stepfun.go        # StepFun provider
+│   │   └── builtin.go        # Builtin local-engine provider (spawns/attaches engine)
+│   ├── engine/               # Builtin offline llama.cpp engine lifecycle
+│   │   ├── engine.go         # Engine (Ensure/Stop/Status), spawn + readiness
+│   │   ├── discover.go       # Supported-model discovery under model_dir
+│   │   ├── lock.go           # engine.lock.json state record (PID/port/model)
+│   │   └── process.go        # tasklist/taskkill/Get-Process helpers
 │   ├── powershell/           # PowerShell interaction (no script execution)
 │   │   ├── syntax.go         # Syntax validation via Parser API
 │   │   └── execute.go        # Command execution with output streaming
@@ -59,7 +66,8 @@ Handles all user interaction:
   3. StepFun API key setup
   4. Default model selection (fetches available models)
 - **clipboard.go**: Copy command to Windows clipboard using PowerShell
-- **root.go**: Main command execution - parses args, loads config, creates LLM client, sends request, parses response, checks syntax, optionally executes
+- **engine.go**: `psw engine <start|stop|status>` subcommand driving the builtin engine lifecycle
+- **root.go**: Main command execution - parses args, loads config, creates LLM client, sends request, parses response, checks syntax, optionally executes. Hosts the `engine` subcommand and the clean-exit teardown (builtin + `kill_on_exit`)
 
 ### internal/config
 Manages application configuration:
@@ -69,10 +77,20 @@ Manages application configuration:
 
 ### internal/llm
 LLM client abstraction:
-- **client.go**: Client interface with ChatCompletion and ListModels methods
+- **client.go**: Client interface with ChatCompletion and ListModels methods, plus the `NewClient` factory
 - **openrouter.go**: OpenRouter implementation using go-openai library with direct HTTP for model listing
 - **openai-compatible.go**: OpenAI Compatible implementation (local server)
 - **stepfun.go**: StepFun implementation using go-openai library (API key only, hardcoded endpoint)
+- **builtin.go**: Builtin provider. On each request it calls `engine.Ensure()` to start or attach to the in-repo llama.cpp engine, then issues an OpenAI-compatible chat request to `127.0.0.1:<port>/v1` and refreshes the engine idle timestamp.
+
+### internal/engine
+Lifecycle of the single builtin (in-repo) offline `llama-server.exe` (PLAN §1.2):
+- **engine.go**: `Engine` with `Ensure(ctx, model)` (attach to a healthy recorded engine, else stop/replace or spawn a new one and wait for readiness), `Stop()` (path-verified terminate), `Status()`, `MarkActive()`. Spawns the engine detached (survives psw exit; resident-warm default) and records an `engine.lock.json`.
+- **discover.go**: Resolves a model selection (`auto`, a supported id like `ternary-bonsai-2-4b`, or a `.gguf` path) to an absolute GGUF path under `model_dir`. Supported dev models are the two PrismML Ternary-Bonsai PTQ1_0 CPU variants.
+- **lock.go**: `Lock` record (PID, port, model id/file, engine exe path, timestamps) persisted in the config dir; this is how psw recognizes "its own" engine across invocations without killing a user's foreign llama-server.
+- **process.go**: Windows process helpers — `tasklist` liveness, PowerShell `Get-Process` path lookup, `taskkill /F /T` terminate.
+
+Engine launch args (PTQ1_0 CPU): `-m <gguf> --jinja -c 4096 -np 1 --port <port> [-t <threads>]` + `extra_args`.
 
 ### internal/powershell
 PowerShell interaction utilities — syntax validation and command execution:
@@ -192,6 +210,14 @@ Lists all files recursively in the current directory
     },
     "stepfun": {
       "api_key": "sk-step-..."
+    },
+    "builtin": {
+      "enabled": true,
+      "model_dir": "D:/Models",
+      "model": "auto",
+      "port": 8137,
+      "ttl_seconds": 1800,
+      "kill_on_exit": false
     }
   },
   "default_model": {

@@ -87,6 +87,46 @@ Config is saved to `%APPDATA%/psw/config.json`
 | OpenRouter | API key from openrouter.ai |
 | OpenAI Compatible | Local OpenAI-compatible server |
 | StepFun | API key from platform.stepfun.ai (hardcoded endpoint) |
+| **Builtin** | Offline - in-repo `llama.cpp` + an external GGUF model (no API key) |
+
+### Builtin provider (offline)
+
+The **Builtin** provider uses the engine below to answer questions fully offline. It loads an
+**external** GGUF model from a local directory (models are not in this repo) and serves it on a local
+port. Configure it in `%APPDATA%/psw/config.json`:
+
+```json
+"builtin": {
+  "enabled": true,
+  "model_dir": "D:/Models",
+  "model": "auto",
+  "port": 8137,
+  "ttl_seconds": 1800,
+  "kill_on_exit": false
+}
+```
+
+- `model_dir` - directory (searched recursively) holding GGUF files. Dev models: `ternary-bonsai-2-4b`
+  and `ternary-bonsai-2-9b` (PrismML Ternary-Bonsai PTQ1_0, CPU).
+- `model` - `auto` (smallest available), a model id, or a path to a `.gguf`.
+- `port` - local OpenAI-compatible port (default `8137`).
+- `kill_on_exit` - `false` (default, resident-warm: engine stays up ~`ttl_seconds` between calls) or
+  `true` (clean-exit: psw stops the engine it started when it exits).
+
+Ask it: `psw -m builtin/ternary-bonsai-2-4b "<question>"` (command mode) or
+`psw -q -m builtin/ternary-bonsai-2-9b "<question>"`. psw auto-starts the engine on first use and
+attaches to it afterwards.
+
+Manual control:
+
+```bash
+psw engine start [model]   # start (or attach) the engine
+psw engine status          # show whether it is running
+psw engine stop            # stop it (only kills psw's own engine, verified by path)
+```
+
+A lock file (`engine.lock.json` in the config dir) records the engine PID, port, model and executable
+path, so `psw engine stop` never kills a llama-server you started yourself.
 
 ## Local engine (bundled llama.cpp)
 

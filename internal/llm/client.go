@@ -43,6 +43,8 @@ func NewClient(providerConfig config.ProviderConfig, proxyConfig *config.ProxyCo
 		return NewOpenAICompatibleClient(cfg), nil
 	case *config.StepFunConfig:
 		return NewStepFunClient(cfg, proxyConfig, verbose), nil
+	case *config.BuiltinConfig:
+		return NewBuiltinClient(cfg, verbose)
 	default:
 		return nil, fmt.Errorf("unsupported provider type: %T", providerConfig)
 	}

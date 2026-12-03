@@ -9,6 +9,7 @@ const (
 	ProviderOpenRouter       ProviderType = "openrouter"
 	ProviderOpenAICompatible ProviderType = "openai-compatible"
 	ProviderStepFun          ProviderType = "stepfun"
+	ProviderBuiltin          ProviderType = "builtin"
 )
 
 // ProviderConfig is the interface all provider configs must implement
@@ -66,6 +67,77 @@ type StepFunConfig struct {
 	APIKey string `json:"api_key,omitempty"`
 }
 
+// BuiltinConfig holds configuration for the builtin (in-repo, offline) local
+// engine provider: the pinned llama.cpp CPU build vendored at
+// engine/win-x64-cpu/ (Git LFS) serving an external GGUF model from ModelDir.
+type BuiltinConfig struct {
+	Enabled bool `json:"enabled"`
+	// ModelDir is scanned (recursively) for supported model files, e.g. D:/Models.
+	ModelDir string `json:"model_dir,omitempty"`
+	// Model selects which model to run: "auto", a supported model id
+	// (e.g. "ternary-bonsai-2-4b"), or an explicit path to a .gguf file.
+	Model string `json:"model,omitempty"`
+	// Port the engine binds to (default 8137).
+	Port int `json:"port,omitempty"`
+	// TTLSeconds is the idle time before the TTL watchdog (if any) unloads
+	// the engine (default 1800).
+	TTLSeconds int `json:"ttl_seconds,omitempty"`
+	// KillOnExit selects the engine lifecycle: true = clean-exit (psw kills
+	// the engine it started when psw exits); false = resident-warm (the
+	// engine survives across psw invocations, stopped via 'psw engine stop'
+	// or the TTL watchdog). Default false.
+	KillOnExit bool `json:"kill_on_exit"`
+	// Threads is the CPU thread count passed as -t. 0 = let the engine decide.
+	Threads int `json:"threads,omitempty"`
+	// ExtraArgs are appended verbatim to the llama-server command line.
+	ExtraArgs []string `json:"extra_args,omitempty"`
+	// EngineDir overrides the engine binary directory. Default is
+	// <psw.exe dir>/engine/win-x64-cpu.
+	EngineDir string `json:"engine_dir,omitempty"`
+}
+
+const (
+	DefaultBuiltinPort = 8137
+	DefaultBuiltinTTL  = 1800
+	BuiltinModelAuto   = "auto"
+)
+
+func (c *BuiltinConfig) GetType() ProviderType {
+	return ProviderBuiltin
+}
+
+func (c *BuiltinConfig) IsEnabled() bool {
+	return c.Enabled
+}
+
+func (c *BuiltinConfig) GetDisplayName() string {
+	return "Builtin"
+}
+
+// GetPort returns the configured port, or the default when unset.
+func (c *BuiltinConfig) GetPort() int {
+	if c.Port <= 0 {
+		return DefaultBuiltinPort
+	}
+	return c.Port
+}
+
+// GetTTLSeconds returns the configured TTL, or the default when unset.
+func (c *BuiltinConfig) GetTTLSeconds() int {
+	if c.TTLSeconds <= 0 {
+		return DefaultBuiltinTTL
+	}
+	return c.TTLSeconds
+}
+
+// GetModel returns the configured model selection, defaulting to "auto".
+func (c *BuiltinConfig) GetModel() string {
+	if c.Model == "" {
+		return BuiltinModelAuto
+	}
+	return c.Model
+}
+
 func (c *StepFunConfig) GetType() ProviderType {
 	return ProviderStepFun
 }
@@ -101,7 +173,7 @@ func ParseModelRef(s string) (ModelRef, error) {
 	for i, c := range s {
 		if c == '/' {
 			provider := ProviderType(s[:i])
-			if provider != ProviderOpenRouter && provider != ProviderOpenAICompatible && provider != ProviderStepFun {
+			if provider != ProviderOpenRouter && provider != ProviderOpenAICompatible && provider != ProviderStepFun && provider != ProviderBuiltin {
 				return ModelRef{}, fmt.Errorf("unknown provider: %s", provider)
 			}
 			return ModelRef{
@@ -118,6 +190,7 @@ type ProvidersConfig struct {
 	OpenRouter       *OpenRouterConfig       `json:"openrouter,omitempty"`
 	OpenAICompatible *OpenAICompatibleConfig `json:"openai-compatible,omitempty"`
 	StepFun          *StepFunConfig          `json:"stepfun,omitempty"`
+	Builtin          *BuiltinConfig          `json:"builtin,omitempty"`
 }
 
 // GetProviders returns all provider configs
@@ -132,6 +205,9 @@ func (p *ProvidersConfig) GetProviders() []ProviderConfig {
 	if p.StepFun != nil {
 		providers = append(providers, p.StepFun)
 	}
+	if p.Builtin != nil {
+		providers = append(providers, p.Builtin)
+	}
 	return providers
 }
 
@@ -144,6 +220,8 @@ func (p *ProvidersConfig) GetProvider(providerType ProviderType) ProviderConfig 
 		return p.OpenAICompatible
 	case ProviderStepFun:
 		return p.StepFun
+	case ProviderBuiltin:
+		return p.Builtin
 	default:
 		return nil
 	}
