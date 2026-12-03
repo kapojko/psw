@@ -20,7 +20,7 @@ psw/
 │   │   └── paths.go          # Config file path resolution
 │   ├── llm/                  # LLM client implementations
 │   │   ├── client.go         # Client interface + NewClient factory
-│   │   ├── tools.go          # ToolSpec/ToolCall/ToolResponse + ToolCallingClient interface
+│   │   ├── tools.go          # ToolSpec/ToolCall/ToolResponse/Timings + ToolCallingClient interface
 │   │   ├── openrouter.go     # OpenRouter provider
 │   │   ├── openai-compatible.go  # OpenAI Compatible provider
 │   │   ├── stepfun.go        # StepFun provider
@@ -76,7 +76,7 @@ Entry point. Imports and executes the CLI package.
 
 ### internal/cli
 Handles all user interaction:
-- **flags.go**: Defines CLI flags (--setup, --copy, --model, --exec, --help; plus cobra-provided --version from `cli.Version`)
+- **flags.go**: Defines CLI flags (--setup, --copy, --model, --exec, --help, --verbose; plus cobra-provided --version from `cli.Version`)
 - **config.go**: Interactive setup wizard with 6 steps:
   0. Proxy setup (optional HTTP proxy for OpenRouter)
   1. OpenRouter API key setup
@@ -95,6 +95,7 @@ Handles all user interaction:
     - Precedence: explicit `--mode` > `-q` (→ question) > default harness.
   - The shared `deliver()` tail handles `-c` copy / `-e` exec / plain print for both harness and command modes.
   - In harness/command mode it prints a one-time stderr warning when `pwsh` is absent and psw falls back to Windows PowerShell 5.1 (PLAN D14).
+  - `--verbose`/`-v` (harness mode): wires `printTrace` into `harness.Options.Trace`, rendering the run's fine-grained events ("thinking" model text, "tool-call" invocations with arguments, "rejected" validator problems, "timings" prefill/decode tok/s from the builtin engine) in grey (`color.FgHiBlack`) on **stderr** — one line per source line — so stdout stays pipeable. `[DEBUG]` lines (model used, search/repair counts, teardown errors) are printed regardless of the trace.
 
 ### internal/config
 Manages application configuration:
@@ -109,11 +110,11 @@ LLM client abstraction:
 - **openrouter.go**: OpenRouter implementation using go-openai library with direct HTTP for model listing
 - **openai-compatible.go**: OpenAI Compatible implementation (local server)
 - **stepfun.go**: StepFun implementation using go-openai library (API key only, hardcoded endpoint)
-- **builtin.go**: Builtin provider. On each request it calls `engine.Ensure()` to start or attach to the in-repo llama.cpp engine, then issues an OpenAI-compatible chat request to `127.0.0.1:<port>/v1` and refreshes the engine idle timestamp (`MarkActive` — the request-refresh side of the E4 TTL). Implements `ToolCallingClient` (`ChatCompletionWithTools`) so the local PTQ1 model can drive the harness tool loop. `EngineRunning()` lets the CLI warn about the one-time model-load cost.
+- **builtin.go**: Builtin provider. On each request it calls `engine.Ensure()` to start or attach to the in-repo llama.cpp engine, then issues an OpenAI-compatible chat request to `127.0.0.1:<port>/v1` and refreshes the engine idle timestamp (`MarkActive` — the request-refresh side of the E4 TTL). Implements `ToolCallingClient` (`ChatCompletionWithTools`) so the local PTQ1 model can drive the harness tool loop. `EngineRunning()` lets the CLI warn about the one-time model-load cost. A `snifferRT` RoundTripper captures the raw response body so the non-standard llama-server `timings` field (prefill/decode tok/s) — which go-openai drops — can be parsed into `ToolResponse.Timings`, along with the message's `reasoning_content` (→ `ToolResponse.Reasoning`, the engine's thinking text, display-only).
 
 ### internal/harness
 Harness mode (PLAN §1.3/§1.4) - the tool-calling loop that produces a validated command:
-- **harness.go**: `Run(ctx, client, model, request, Options)` drives `search -> compose -> submit_command -> (repair)`. Owns the conversation history, executes the two tools, enforces the search (3) and repair (2) caps and the round cap (8). Returns a `Result` (command, explanation, accepted, problems, counts, fallback flag). The system prompt is the fully procedural §1.3 prompt + a short environment block. `Options.Note(label)` is an optional progress hook the loop feeds phase labels into ("model thinking", "searching corpus (k/3)", "validating command", "repairing (k/2)") — the harness itself never prints.
+- **harness.go**: `Run(ctx, client, model, request, Options)` drives `search -> compose -> submit_command -> (repair)`. Owns the conversation history, executes the two tools, enforces the search (3) and repair (2) caps and the round cap (8). Returns a `Result` (command, explanation, accepted, problems, counts, fallback flag). The system prompt is the fully procedural §1.3 prompt + a short environment block. `Options.Note(label)` is an optional progress hook the loop feeds phase labels into ("model thinking", "searching corpus (k/3)", "validating command", "repairing (k/2)") — the harness itself never prints. `Options.Trace(kind, text)` is the verbose hook receiving fine-grained run events: "thinking" (the model's reasoning alongside a tool call — `content`, plus the engine's `reasoning_content` when present), "tool-call" (rendered `search(pattern=...)` / `submit_command(command=..., explanation=...)`), "rejected" (the validator's problems block) and "timings" (provider-reported prefill/decode tok/s, currently only the builtin llama-server engine). The CLI wires it from `--verbose`.
 - **validator.go**: `ValidateCommand(command, idx)` is the provisional validator - runs `powershell.Analyze` (AST) and checks syntax + cmdlet existence + parameter existence against the corpus universe, each with a nearest-match suggestion. The corpus (not a hardcoded list) is the universe; single-word / `$`-prefixed tokens are skipped to avoid false positives. `ValidateCommandWithResolver(command, idx, resolver)` adds the PLAN D13 lazy fallback: names missing from the tier-1 corpus are batched to a `CommandResolver` (one call per submit); resolved names are accepted with their parameters checked against the reflected metadata, unresolvable names degrade to a plain "Unknown command" (no nearest-match for tier-2 names). `ValidateCommand` = the same function with a nil resolver (old behavior, used by unit tests).
 
 ### internal/tools

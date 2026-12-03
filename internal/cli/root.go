@@ -23,6 +23,7 @@ var (
 	descriptionColor    = color.New(color.FgWhite)     // dark grey
 	copiedColor         = color.New(color.FgHiBlue)    // medium grey
 	invalidCommandColor = color.New(color.FgRed)       // red for invalid syntax
+	traceColor            = color.New(color.FgHiBlack) // grey for verbose model traces
 )
 
 // NewRootCommand creates the root cobra command
@@ -51,7 +52,7 @@ Examples:
 	cmd.Flags().BoolVarP(&flags.Copy, "copy", "c", false, "Copy command to clipboard")
 	cmd.Flags().BoolVarP(&flags.Question, "question", "q", false, "General question mode (not PowerShell-specific)")
 	cmd.Flags().BoolVarP(&flags.Exec, "exec", "e", false, "Execute the command after syntax check")
-	cmd.Flags().BoolVarP(&flags.Verbose, "verbose", "v", false, "Verbose output (debug info)")
+	cmd.Flags().BoolVarP(&flags.Verbose, "verbose", "v", false, "Verbose output: grey model trace (thinking, tool calls, rejects) + debug info")
 	cmd.Flags().StringVarP(&flags.Mode, "mode", "", "", "Operation mode: harness (default), command, or question")
 
 	// Add --help flag for compatibility
@@ -174,12 +175,16 @@ func runRoot(cmd *cobra.Command, args []string) error {
 		if ok {
 			prog := newProgress()
 			prog.begin("model thinking")
-			res, err := harness.Run(ctx, tc, modelRef.ModelID, userPrompt, harness.Options{
+			opts := harness.Options{
 				EnvBlock:    powershell.EnvironmentBlock(),
 				MaxSearches: 3,
 				MaxRepairs:  2,
 				Note:        prog.setLabel,
-			})
+			}
+			if flags.Verbose {
+				opts.Trace = printTrace
+			}
+			res, err := harness.Run(ctx, tc, modelRef.ModelID, userPrompt, opts)
 			prog.stop()
 			if err != nil {
 				return fmt.Errorf("harness: %w", err)
@@ -225,6 +230,20 @@ func runRoot(cmd *cobra.Command, args []string) error {
 	}
 	syntaxValid, syntaxErrors := powershell.CheckSyntax(command)
 	return deliver(command, explanation, syntaxValid, syntaxErrors)
+}
+
+// printTrace renders a harness verbose-trace event in grey on stderr
+// (stdout stays pipeable). One line per source line.
+func printTrace(kind, text string) {
+	if strings.TrimSpace(text) == "" {
+		return
+	}
+	for _, line := range strings.Split(text, "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		traceColor.Fprintf(os.Stderr, "  %-10s %s\n", kind+":", line)
+	}
 }
 
 // deliver handles the shared tail for command + harness modes: copy / exec /

@@ -53,6 +53,11 @@ type Options struct {
 	// thinking", "searching corpus (2/3)", ...) for progress indication.
 	// The harness never prints anything itself.
 	Note func(label string)
+	// Trace, when non-nil, receives fine-grained run events for verbose
+	// output: kind is "thinking" (model text), "tool-call" (rendered tool
+	// invocation) or "rejected" (validator problems). The harness never
+	// prints anything itself.
+	Trace func(kind, text string)
 }
 
 // Run drives the search -> compose -> submit -> repair loop to completion.
@@ -147,6 +152,11 @@ func Run(ctx context.Context, client llm.ToolCallingClient, model, userRequest s
 			opts.Note(label)
 		}
 	}
+	trace := func(kind, text string) {
+		if opts.Trace != nil {
+			opts.Trace(kind, text)
+		}
+	}
 
 	for round := 0; round < maxRounds; round++ {
 		note("model thinking")
@@ -154,10 +164,17 @@ func Run(ctx context.Context, client llm.ToolCallingClient, model, userRequest s
 		if err != nil {
 			return nil, err
 		}
+		if resp.Timings != nil {
+			trace("timings", formatTimings(resp.Timings))
+		}
+		if strings.TrimSpace(resp.Reasoning) != "" {
+			trace("thinking", resp.Reasoning)
+		}
 
 		asst := llm.Message{Role: "assistant", Content: resp.Content}
 		for _, tc := range resp.ToolCalls {
 			asst.ToolCalls = append(asst.ToolCalls, tc)
+			trace("tool-call", formatToolCall(tc))
 		}
 		messages = append(messages, asst)
 
@@ -168,7 +185,15 @@ func Run(ctx context.Context, client llm.ToolCallingClient, model, userRequest s
 			}
 			cmd := strings.TrimSpace(resp.Content)
 			problems := ValidateCommandWithResolver(cmd, idx, resolver)
+			if len(problems) > 0 {
+				trace("rejected", renderRejected(problems))
+			}
 			return &Result{Command: cmd, Explanation: resp.Content, Accepted: len(problems) == 0, Problems: problems, Searches: searches, Repairs: repairs, Fallback: len(problems) > 0}, nil
+		}
+
+		// With tool calls, the text content is the model's reasoning.
+		if strings.TrimSpace(resp.Content) != "" {
+			trace("thinking", strings.TrimSpace(resp.Content))
 		}
 
 		for _, tc := range resp.ToolCalls {
@@ -213,7 +238,9 @@ func Run(ctx context.Context, client llm.ToolCallingClient, model, userRequest s
 				}
 				repairs++
 				note(fmt.Sprintf("repairing (%d/%d)", repairs, maxRepairs))
-				messages = append(messages, llm.Message{Role: "tool", ToolCallID: tc.ID, Content: renderRejected(problems)})
+				rejected := renderRejected(problems)
+				trace("rejected", rejected)
+				messages = append(messages, llm.Message{Role: "tool", ToolCallID: tc.ID, Content: rejected})
 			default:
 				messages = append(messages, llm.Message{Role: "tool", ToolCallID: tc.ID, Content: "unknown tool: " + tc.Name})
 			}
@@ -239,6 +266,37 @@ func finish(command, explanation string, problems []string, searches, repairs in
 		Searches:    searches,
 		Repairs:     repairs,
 		Fallback:    fallback,
+	}
+}
+
+// formatTimings renders provider-reported request timings for verbose
+// traces (currently only the builtin llama-server engine reports them).
+func formatTimings(t *llm.Timings) string {
+	return fmt.Sprintf("prefill %.1f tok/s (%d tok / %.2fs), decode %.1f tok/s (%d tok / %.2fs)",
+		t.PromptPerSecond, t.PromptN, t.PromptMs/1000,
+		t.PredictedPerSecond, t.PredictedN, t.PredictedMs/1000)
+}
+
+// formatToolCall renders a tool invocation readably for verbose traces.
+func formatToolCall(tc llm.ToolCall) string {
+	var args struct {
+		Pattern     string `json:"pattern"`
+		Command     string `json:"command"`
+		Explanation string `json:"explanation"`
+	}
+	if err := json.Unmarshal([]byte(tc.Arguments), &args); err != nil {
+		return fmt.Sprintf("%s(%s)", tc.Name, tc.Arguments)
+	}
+	switch tc.Name {
+	case "search":
+		return fmt.Sprintf("search(pattern=%q)", args.Pattern)
+	case "submit_command":
+		if args.Explanation != "" {
+			return fmt.Sprintf("submit_command(command=%q, explanation=%q)", args.Command, args.Explanation)
+		}
+		return fmt.Sprintf("submit_command(command=%q)", args.Command)
+	default:
+		return fmt.Sprintf("%s(%s)", tc.Name, tc.Arguments)
 	}
 }
 

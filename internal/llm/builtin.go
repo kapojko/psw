@@ -1,10 +1,15 @@
 package llm
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
+	"strings"
+	"sync"
 	"time"
 
 	openai "github.com/sashabaranov/go-openai"
@@ -21,6 +26,7 @@ type BuiltinClient struct {
 	cfg         *config.BuiltinConfig
 	engine      *engine.Engine
 	client      *openai.Client
+	sniffer     *snifferRT
 	verbose     bool
 	startedByUs bool
 }
@@ -34,8 +40,96 @@ func NewBuiltinClient(cfg *config.BuiltinConfig, verbose bool) (*BuiltinClient, 
 	port := cfg.GetPort()
 	cc := openai.DefaultConfig("builtin")
 	cc.BaseURL = fmt.Sprintf("http://127.0.0.1:%d/v1", port)
-	cc.HTTPClient = &http.Client{Timeout: 15 * time.Minute}
-	return &BuiltinClient{cfg: cfg, engine: eng, client: openai.NewClientWithConfig(cc), verbose: verbose}, nil
+	sniffer := &snifferRT{rt: http.DefaultTransport}
+	cc.HTTPClient = &http.Client{Timeout: 15 * time.Minute, Transport: sniffer}
+	return &BuiltinClient{cfg: cfg, engine: eng, client: openai.NewClientWithConfig(cc), sniffer: sniffer, verbose: verbose}, nil
+}
+
+// snifferRT is an http.RoundTripper that captures the raw body of the last
+// response. llama-server adds a non-standard "timings" field to its
+// OpenAI-compatible responses that go-openai does not parse, so the builtin
+// client reads it from here.
+type snifferRT struct {
+	rt   http.RoundTripper
+	mu   sync.Mutex
+	buf  *bytes.Buffer
+}
+
+// teeBody forwards reads to the original body (and to buf) while preserving
+// the original body's Close semantics.
+type teeBody struct {
+	io.Reader
+	rc io.ReadCloser
+}
+
+func (t *teeBody) Close() error { return t.rc.Close() }
+
+func (s *snifferRT) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := s.rt.RoundTrip(req)
+	if err != nil || resp == nil {
+		return resp, err
+	}
+	buf := &bytes.Buffer{}
+	orig := resp.Body
+	resp.Body = &teeBody{Reader: io.TeeReader(orig, buf), rc: orig}
+	s.mu.Lock()
+	s.buf = buf
+	s.mu.Unlock()
+	return resp, nil
+}
+
+func (s *snifferRT) lastBody() []byte {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.buf == nil {
+		return nil
+	}
+	return s.buf.Bytes()
+}
+
+// readResponseExtras extracts the llama-server non-standard response fields
+// ("timings" and the message's "reasoning_content") from the last raw
+// response body in one unmarshal. Either may be empty when absent (older
+// engine builds, non-reasoning models).
+func (c *BuiltinClient) readResponseExtras() (*Timings, string) {
+	var raw struct {
+		Timings *struct {
+			PromptN            int     `json:"prompt_n"`
+			PromptMs           float64 `json:"prompt_ms"`
+			PromptPerSecond    float64 `json:"prompt_per_second"`
+			PredictedN         int     `json:"predicted_n"`
+			PredictedMs        float64 `json:"predicted_ms"`
+			PredictedPerSecond float64 `json:"predicted_per_second"`
+		} `json:"timings"`
+		Choices []struct {
+			Message struct {
+				ReasoningContent string `json:"reasoning_content"`
+			} `json:"message"`
+		} `json:"choices"`
+	}
+	body := c.sniffer.lastBody()
+	if len(body) == 0 {
+		return nil, ""
+	}
+	if err := json.Unmarshal(body, &raw); err != nil {
+		return nil, ""
+	}
+	var reasoning string
+	if len(raw.Choices) > 0 {
+		reasoning = strings.TrimSpace(raw.Choices[0].Message.ReasoningContent)
+	}
+	if raw.Timings == nil {
+		return nil, reasoning
+	}
+	t := raw.Timings
+	return &Timings{
+		PromptN:            t.PromptN,
+		PromptMs:           t.PromptMs,
+		PromptPerSecond:    t.PromptPerSecond,
+		PredictedN:         t.PredictedN,
+		PredictedMs:        t.PredictedMs,
+		PredictedPerSecond: t.PredictedPerSecond,
+	}, reasoning
 }
 
 // ChatCompletion implements Client.ChatCompletion. The model argument is a
@@ -92,7 +186,8 @@ func (c *BuiltinClient) ChatCompletionWithTools(ctx context.Context, model strin
 		return nil, fmt.Errorf("no response from builtin engine")
 	}
 	msg := resp.Choices[0].Message
-	tr := &ToolResponse{Content: msg.Content}
+	timings, reasoning := c.readResponseExtras()
+	tr := &ToolResponse{Content: msg.Content, Reasoning: reasoning, Timings: timings}
 	for _, tc := range msg.ToolCalls {
 		tr.ToolCalls = append(tr.ToolCalls, ToolCall{ID: tc.ID, Name: tc.Function.Name, Arguments: tc.Function.Arguments})
 	}

@@ -16,11 +16,25 @@ type ToolSpec struct {
 	Parameters  any // a JSON-schema object (struct or json.RawMessage)
 }
 
+// Timings carries provider-reported request timings. Currently only the
+// builtin provider fills it, from llama-server's non-standard "timings"
+// response field (field names mirror the server's JSON).
+type Timings struct {
+	PromptN            int
+	PromptMs           float64
+	PromptPerSecond    float64 // prefill speed, tok/s
+	PredictedN         int
+	PredictedMs        float64
+	PredictedPerSecond float64 // decode speed, tok/s
+}
+
 // ToolResponse is a tool-enabled completion: either final text, requested tool
 // calls, or both.
 type ToolResponse struct {
 	Content   string
 	ToolCalls []ToolCall
+	Reasoning string   // model reasoning (llama-server "reasoning_content"), when present
+	Timings   *Timings // nil unless the provider reports timings
 }
 
 // ToolCallingClient is implemented by providers that support native
