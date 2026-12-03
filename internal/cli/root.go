@@ -28,8 +28,9 @@ var (
 // NewRootCommand creates the root cobra command
 func NewRootCommand() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "psw [flags] [prompt...]",
-		Short: "PowerShell assistant - ask questions about PowerShell commands",
+		Use:     "psw [flags] [prompt...]",
+		Short:   "PowerShell assistant - ask questions about PowerShell commands",
+		Version: Version,
 		Long: `psw (powershell what?) is a CLI tool that helps with PowerShell commands.
 It sends your question to an LLM and returns the appropriate PowerShell command.
 

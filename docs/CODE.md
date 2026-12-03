@@ -12,7 +12,8 @@ psw/
 │   │   ├── clipboard.go      # Clipboard functionality
 │   │   ├── engine.go         # 'psw engine <start|stop|status|run>' subcommand
 │   │   ├── progress.go       # stderr-only "phase... Ns" progress indicator
-│   │   └── root.go           # Root command and execution logic
+│   │   ├── root.go           # Root command and execution logic
+│   │   └── version.go        # cli.Version constant (single place to bump; see AGENTS.md)
 │   ├── config/               # Configuration management
 │   │   ├── config.go         # Config struct, load/save
 │   │   ├── providers.go      # Provider types and configuration
@@ -75,13 +76,14 @@ Entry point. Imports and executes the CLI package.
 
 ### internal/cli
 Handles all user interaction:
-- **flags.go**: Defines CLI flags (--setup, --copy, --model, --exec, --help)
-- **config.go**: Interactive setup wizard with 5 steps:
+- **flags.go**: Defines CLI flags (--setup, --copy, --model, --exec, --help; plus cobra-provided --version from `cli.Version`)
+- **config.go**: Interactive setup wizard with 6 steps:
   0. Proxy setup (optional HTTP proxy for OpenRouter)
   1. OpenRouter API key setup
   2. OpenAI Compatible endpoint / API key
   3. StepFun API key setup
-  4. Default model selection (fetches available models)
+  4. Builtin setup (local offline engine): enable/disable, `model_dir`, model selection (`auto` / supported id / explicit `.gguf` path) with a filesystem scan of the model dir (warns but never blocks on missing models; advanced fields stay hand-editable in config.json)
+  5. Default model selection (fetches available models; for the enabled builtin provider the locally present models are listed by filesystem scan without starting the engine)
 - **clipboard.go**: Copy command to Windows clipboard using PowerShell
 - **engine.go**: `psw engine <start|stop|status|run>` subcommands driving the builtin engine lifecycle. `run [--ttl]` is the request-refreshed idle-TTL watchdog (PLAN §1.2 E4): it starts or attaches to the engine, refreshes `last_active` (fresh session = fresh idle clock), then polls the lock once a second via `engine.Engine.Watch` and stops the engine (path-verified) once it has served no request for `--ttl` (default `builtin.ttl_seconds`). Ctrl+C stops the engine too.
 - **progress.go**: `progress` renders long waits on **stderr only** (stdout stays pipeable): on a TTY a single line is rewritten in place once a second (`model thinking... 12s`), on non-TTY stderr a line is printed per phase change; `done in Ns` is printed when the wait was >= 2 s. Used around the harness run, the single-shot LLM call (all providers) and `engine start`/`run` model-load waits, plus the one-time "local engine is not running — starting it" notice in root.go.
