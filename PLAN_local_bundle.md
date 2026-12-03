@@ -151,7 +151,8 @@ Coverage fallback: curated text targets the built-in Microsoft cmdlets. A module
 machine with no shipped description still gets a name-only line (greppable), optionally with whatever
 local `Get-Help` synopsis exists — degraded but never blocking, and never LLM-generated at runtime.
 
-**Implementation (Phase 1.1 — machinery DONE, corpus fill IN PROGRESS):** `util/corpus_update.ps1` — subcommands
+**Implementation (Phase 1.1 — DONE: machinery built and the corpus filled, 439 cards, `validate`
+449/449 clean):** `util/corpus_update.ps1` — subcommands
 `update` (reflection skeleton, offline), `check` (unfilled counts), `validate` (text gates +
 static checks + sandboxed execution, all under `pwsh.exe` per D11), `author` (LLM slot-filling
 via the pi harness: `pi -p --model <M>`, one cmdlet card or recipe per run, `result.json`
