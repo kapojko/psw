@@ -120,9 +120,12 @@ port. Configure it in `%APPDATA%/psw/config.json`:
 }
 ```
 
-- `model_dir` - directory (searched recursively) holding GGUF files. Dev models: `ternary-bonsai-2-4b`
-  and `ternary-bonsai-2-9b` (PrismML Ternary-Bonsai PTQ1_0, CPU).
-- `model` - `auto` (smallest available), a model id, or a path to a `.gguf`.
+- `model_dir` - directory (searched recursively) holding GGUF files. When unset, psw falls back
+  to its own app-data models dir (`%LOCALAPPDATA%\psw\models` - where `build_install.ps1 -Copy`
+  puts the models). Dev models: `ternary-bonsai-2-4b` and `ternary-bonsai-2-9b`
+  (PrismML Ternary-Bonsai PTQ1_0, CPU).
+- `model` - `auto` (smallest available = the 4b, used as the runtime default without being
+  saved anywhere), a model id, or a path to a `.gguf`.
 - `port` - local OpenAI-compatible port (default `8137`).
 - `ttl_seconds` - idle time before the engine should be unloaded (default `1800`). Enforced by
   `psw engine run` (see below); without it, an idle engine simply stays resident-warm.
@@ -156,6 +159,27 @@ exits. Ctrl+C stops the engine and exits.
 
 A lock file (`engine.lock.json` in the config dir) records the engine PID, port, model and executable
 path, so `psw engine stop` never kills a llama-server you started yourself.
+
+### Local install (Windows, from a cloned repo)
+
+`build_install.ps1` builds `psw.exe`, installs it to `C:\Programs\Util` (next to the engine at
+`C:\Programs\Util\engine\win-x64-cpu`, which is psw's default engine location) and configures the
+builtin provider in `%APPDATA%\psw\config.json` (`builtin.enabled=true` + `builtin.model_dir`):
+
+```powershell
+# use the models in place (model_dir points at the given directory)
+pwsh build_install.ps1 [-ModelDir D:\Models]
+
+# copy the models to %LOCALAPPDATA%\psw\models and point model_dir there
+pwsh build_install.ps1 -ModelDir D:\Models -Copy
+
+# remove psw.exe + engine dir + the app-data models dir (user config untouched)
+pwsh build_install.ps1 -Uninstall
+```
+
+The script scans `-ModelDir` recursively for the models listed in `models.psd1` (alongside the
+script), requires at least one of the 4b/9b PTQ1_0 models, and stops with an error if a found
+model's SHA256 does not match the manifest.
 
 ## Local engine (bundled llama.cpp)
 

@@ -22,7 +22,9 @@ engine too). **Phase 1.2 closure extras**: stderr progress indication for long r
 "phase... Ns" line on TTY, phase lines on pipes; harness phases thinking/search k-3/validating/
 repair k-2 + engine cold-start notice + all providers) and measured engine model-load times
 (REPORT §13: 4B PTQ1_0 2.19 s, 9B 4.10 s spawn→ready on the dev laptop — cold start is seconds,
-not minutes, which feeds the default lifecycle-policy choice).**
+not minutes, which feeds the default lifecycle-policy choice). **Phase 5 DONE**: dev installer
+(`build_install.ps1` + `models.psd1`) + runtime model-dir fallback, verified on the dev machine;
+the redistributable bundle moved to Phase 6 (no design yet).**
 Next: Phase 2 (validation toolchain + execution suite) — see §2.**
 Single plan of record. Measurement record: `REPORT_model_bench.md` (this repo) and
 `README_ptq1-avx2-windows.md` on the engine branch (`D:\Github\llama-prism`, branch `ptq1-cpu`).
@@ -44,11 +46,12 @@ A skipped Phase 4 is a success, not a gap.
 
 | Phase | Scope | Status |
 |---|---|---|
-| 1 | Embedded harness: knowledge corpus (first step), local provider/engine, tools, repair loop | IN PROGRESS |
+| 1 | Embedded harness: knowledge corpus (first step), local provider/engine, tools, repair loop | DONE (1.1 corpus committed; 1.2 A-D verified offline; §1.4 done-when met) |
 | 2 | Validation toolchain + execution suite, built and tested inside the harness | NOT STARTED |
 | 3 | Model selection & measurements: dev candidate 4B PTQ1_0 (CPU-first), PQ2_0-MTP as the GPU/MTP arm, other ready models only if needed | NOT STARTED |
 | 4 | LoRA / training (conditional — only if Phase 3 finds no ready model that is both speedy and good) | NOT STARTED |
-| 5 | psw integration and bundle: engine binaries, layout, offline first-run, backend selection, UX, acceptance | NOT STARTED |
+| 5 | psw integration: dev installer (`build_install.ps1` + `models.psd1`) + runtime model-dir fallback | DONE (verified on the dev machine; redistributable bundle moved to Phase 6) |
+| 6 | Redistributable offline bundle | NOT STARTED (no design yet) |
 
 ---
 
@@ -118,7 +121,7 @@ tier, latency, and the edge story.
 
 ---
 
-## Phase 1 — Embedded harness (psw's local provider; the first phase)
+## Phase 1 — Embedded harness (psw's local provider; the first phase) — **DONE** (1.1 corpus: 439 cards + 10 recipes, `validate` 449/449 clean; 1.2 milestones A–D verified offline on `ternary-bonsai-2-4b`; §1.4 done-when met)
 
 No model testing outside the harness: the harness is built first, and everything is measured inside
 it afterwards. The knowledge corpus is the first step — it is the least mechanical part (curated
@@ -611,31 +614,36 @@ One rung at a time, each measured on the same frozen suite. Caveats on rung 2: s
 weaker at tool calling (run the D4 check on the small base first) and at novel medium-tier tasks —
 the frozen instance-disjoint eval is what catches overfitting to the training families.
 
-## Phase 5 — psw integration and bundle
+## Phase 5 — psw integration — **DONE**
 
-- [ ] Engine binaries: reproducible build scripts for `kapojko/llama.cpp` `ptq1-cpu` (pinned SHA):
-      CPU (AVX2+VNNI tier; AVX-512 tier optional) and Vulkan; `llama-server` is the shipped binary.
-      Build recipe and MSVC traps: REPORT §3.4 and the engine-branch `README_ptq1-avx2-windows.md`.
-      Starting point is the dev profile already vendored at `engine/win-x64-cpu/` (flag set, 8-file
-      runtime list, SHA256 manifest); the shipped bundle must not depend on a hand-copied directory.
-      Smoke-test the Vulkan build on a non-Arc GPU machine and the CPU build on a GPU-less machine
-      (PTQ1_0 Vulkan on non-Arc GPUs is unmeasured until this smoke).
-- [ ] License hygiene: MIT (llama.cpp/ggml, openset patches) NOTICE bundle; Apache-2.0 for weights;
-      teacher-model license conclusion from §4.2 (if Phase 4 ran) recorded in the bundle's legal file.
-- [ ] Bundle layout next to `psw.exe`: `engine/` (binaries), `models/` (GGUF + mmproj if kept),
-      `index/` (machine knowledge cache location), versions pinned in a manifest.
-      Decide whether mmproj/vision is stripped from shipped weights (text-only use; smaller bundle).
-- [ ] First-run: build the knowledge corpus; no network calls anywhere (`psw` local mode works
-      with networking disabled — test it).
-- [ ] Runtime backend selection: Vulkan when a usable GPU is present, CPU otherwise, with explicit
-      fallback on Vulkan failure; `GGML_PQ2_REPACK_AVX2=1` on CPU-only PQ2_0 runs **without spec decoding**
-      (it regresses decode in Vulkan builds, REPORT §3.2, and adds nothing on top of MTP); MTP `n-max 2`
-      where a head exists. v1 ships PTQ1_0 on CPU, so the env var is not needed for the default path.
-- [ ] CLI UX for long waits: progress feedback while the harness thinks/repairs (10–40 s is possible);
-      the local model must also serve psw's general-question mode (`questionSystemPrompt`), not only
-      command generation.
-- [ ] Distribution: **fat offline zip first** (matches the original "no installers" decision);
-      an installer is a later convenience layer, decided at packaging time (flagged deviation from
-      the original goal).
-- [ ] Update `docs/CODE.md` for every structural change (repo rule).
-- [ ] Acceptance test on the edge laptop (CPU-only path) before declaring the bundle done.
+Scope settled to the dev-machine install path; the redistributable offline bundle moved to
+Phase 6, so the original bundle checklist items (reproducible engine build scripts, license /
+NOTICE bundle, bundle layout + version manifest, offline first-run test, Vulkan backend
+selection, CLI long-wait UX, edge-laptop acceptance) are **dropped from this phase**.
+
+- [x] **Dev installer**: `build_install.ps1` + `models.psd1` (manifest of the two supported
+      PTQ1_0 basenames + SHA256, so no hashes are hardcoded in the script). `pwsh
+      build_install.ps1 [-ModelDir D:\Models] [-Copy]`: recursive scan of `-ModelDir` for the
+      manifest's models, requires ≥1 of {4b, 9b} PTQ1_0, SHA256-verifies every model found
+      (mismatch/absence = error + stop), builds `psw.exe` (`-trimpath -ldflags "-s -w"`), installs
+      it to `C:\Programs\Util\psw.exe` (same path convention as dscli) and the vendored engine to
+      `C:\Programs\Util\engine\win-x64-cpu` (psw's default engine resolution — no `engine_dir`
+      config needed). With `-Copy` the found models are copied to `%LOCALAPPDATA%\psw\models` and
+      `builtin.model_dir` is set there; without it the source `-ModelDir` is configured. The
+      script merges `builtin.enabled=true` + `builtin.model_dir` into `%APPDATA%\psw\config.json`
+      (always overwrites those two keys). `pwsh build_install.ps1 -Uninstall` best-effort-stops
+      the engine and removes `psw.exe` + the engine dir + the app-data models dir;
+      `%APPDATA%\psw` (user config) is untouched.
+- [x] **Runtime model-dir fallback**: `builtin.model_dir` unset → `%LOCALAPPDATA%\psw\models`
+      (`engine.DefaultModelDir`, unit-tested); `auto` model selection picks the smallest model
+      present (the 4b) without saving anything to the config.
+- [x] `docs/CODE.md` + README updated (repo rule).
+
+Verified on the dev machine: full install → uninstall → reinstall cycle, SHA256 verification
+against `D:\Models`, config round-trip preserving all other keys, installed `psw.exe` runs
+(`--help`, `engine status`), `go build ./...` + `go test ./...` green.
+
+## Phase 6 — Redistributable bundle
+
+No design yet. The proper redistributable offline bundle (the original "fat offline zip first"
+idea) was deferred here from Phase 5; content and scope to be designed later.

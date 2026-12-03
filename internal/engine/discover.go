@@ -41,11 +41,30 @@ func FindEngineExe(dir string) (string, error) {
 	return exe, nil
 }
 
+// DefaultModelDir returns the per-user models directory used when
+// builtin.model_dir is unset: %LOCALAPPDATA%\psw\models on Windows (the
+// build_install.ps1 -Copy target), <user config dir>/psw/models elsewhere.
+func DefaultModelDir() (string, error) {
+	if d := os.Getenv("LOCALAPPDATA"); d != "" {
+		return filepath.Join(d, "psw", "models"), nil
+	}
+	base, err := os.UserConfigDir()
+	if err != nil {
+		return "", fmt.Errorf("resolve user config dir: %w", err)
+	}
+	return filepath.Join(base, "psw", "models"), nil
+}
+
 // DiscoverModel resolves a model selection to (modelID, gguf path).
 // modelSel may be "auto", a supported model id, or an explicit .gguf path.
+// An empty modelDir falls back to DefaultModelDir() (the install's own
+// app-data models dir).
 func DiscoverModel(modelDir, modelSel string) (modelID, path string, err error) {
 	if modelDir == "" {
-		return "", "", fmt.Errorf("builtin.model_dir is not configured (set it to a directory like D:/Models)")
+		modelDir, err = DefaultModelDir()
+		if err != nil {
+			return "", "", err
+		}
 	}
 
 	// Explicit path to a file.

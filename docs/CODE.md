@@ -26,7 +26,8 @@ psw/
 │   │   └── builtin.go        # Builtin local-engine provider (spawns/attaches engine; tool-calling)
 │   ├── engine/               # Builtin offline llama.cpp engine lifecycle
 │   │   ├── engine.go         # Engine (Ensure/Stop/Status), spawn + readiness
-│   │   ├── discover.go       # Supported-model discovery under model_dir
+│   │   ├── discover.go       # Supported-model discovery under model_dir (+ DefaultModelDir fallback)
+│   │   ├── discover_test.go  # model_dir fallback (app-data models dir) tests
 │   │   ├── lock.go           # engine.lock.json state record (PID/port/model)
 │   │   └── process.go        # tasklist/taskkill/Get-Process helpers
 │   ├── harness/              # Harness mode: tool-calling search->compose->submit->repair loop
@@ -59,6 +60,8 @@ psw/
 │       ├── recipes.jsonl     # Canonical one-liners with fixture/assert (execution-verified)
 │       ├── recipe_seeds.jsonl# Hand-written recipe tasks (failure families from REPORT §8)
 │       └── author_log.jsonl  # Per-item authoring log: model, seconds, tokens, cost, result
+├── build_install.ps1         # Windows installer/uninstaller (build + install to C:\Programs\Util)
+├── models.psd1               # Model manifest (basenames + SHA256) used by build_install.ps1
 ├── AGENTS.md                 # Project overview for agents
 ├── README.md                 # User documentation
 ├── go.mod                    # Go module definition
@@ -120,7 +123,21 @@ Tool definitions + the searchable corpus (PLAN §1.3):
 ### internal/engine
 Lifecycle of the single builtin (in-repo) offline `llama-server.exe` (PLAN §1.2):
 - **engine.go**: `Engine` with `Ensure(ctx, model)` (attach to a healthy recorded engine, else stop/replace or spawn a new one and wait for readiness), `Stop()` (path-verified terminate), `Status()`, `MarkActive()`, and `Watch(ctx, ttl)` — the E4 watchdog loop (1 s lock poll; stops the engine on idle > ttl, exits when the engine is gone externally, `ctx.Err()` on cancel). Spawns the engine detached (it survives psw exit unless clean-exit stops it — the default, PLAN §1.2 E2) and records an `engine.lock.json`.
-- **discover.go**: Resolves a model selection (`auto`, a supported id like `ternary-bonsai-2-4b`, or a `.gguf` path) to an absolute GGUF path under `model_dir`. Supported dev models are the two PrismML Ternary-Bonsai PTQ1_0 CPU variants.
+- **discover.go**: Resolves a model selection (`auto`, a supported id like `ternary-bonsai-2-4b`, or a `.gguf` path) to an absolute GGUF path under `model_dir`. Supported dev models are the two PrismML Ternary-Bonsai PTQ1_0 CPU variants. `DefaultModelDir()` returns the per-user models dir used when `builtin.model_dir` is unset (`%LOCALAPPDATA%\psw\models` on Windows - the `build_install.ps1 -Copy` target); `DiscoverModel` falls back to it instead of erroring, and `auto` selection then picks the smallest model present (the 4b) without saving anything to the config.
+
+## build_install.ps1 (Phase 5 dev installer)
+
+Windows installer/uninstaller, modeled on the dscli one. From a cloned repo:
+`pwsh build_install.ps1 [-ModelDir D:\Models] [-Copy]` scans `-ModelDir` recursively for the GGUF
+basenames listed in `models.psd1` (basenames + SHA256, so no hashes are hardcoded in the script),
+requires at least one supported model (4b/9b PTQ1_0) and verifies the SHA256 of every model found,
+then builds `psw.exe` (`-trimpath -ldflags "-s -w"`), copies it to `C:\Programs\Util\psw.exe` and the
+vendored engine to `C:\Programs\Util\engine\win-x64-cpu` (psw's default engine location, so no
+`engine_dir` config is needed). With `-Copy` the found models are copied to
+`%LOCALAPPDATA%\psw\models` and `builtin.model_dir` is set there; without it the source `-ModelDir`
+is configured. The script updates `%APPDATA%\psw\config.json` (merge, always overwrites
+`builtin.enabled=true` + `builtin.model_dir`). `-Uninstall` removes `psw.exe`, the engine dir and
+the app-data models dir (after a best-effort `psw engine stop`); `%APPDATA%\psw` is untouched.
 - **lock.go**: `Lock` record (PID, port, model id/file, engine exe path, timestamps) persisted in the config dir; this is how psw recognizes "its own" engine across invocations without killing a user's foreign llama-server.
 - **process.go**: Windows process helpers — `tasklist` liveness, PowerShell `Get-Process` path lookup, `taskkill /F /T` terminate.
 
