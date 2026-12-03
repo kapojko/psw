@@ -116,7 +116,7 @@ port. Configure it in `%APPDATA%/psw/config.json`:
   "model": "auto",
   "port": 8137,
   "ttl_seconds": 1800,
-  "kill_on_exit": false
+  "kill_on_exit": true
 }
 ```
 
@@ -124,8 +124,11 @@ port. Configure it in `%APPDATA%/psw/config.json`:
   and `ternary-bonsai-2-9b` (PrismML Ternary-Bonsai PTQ1_0, CPU).
 - `model` - `auto` (smallest available), a model id, or a path to a `.gguf`.
 - `port` - local OpenAI-compatible port (default `8137`).
-- `kill_on_exit` - `false` (default, resident-warm: engine stays up ~`ttl_seconds` between calls) or
-  `true` (clean-exit: psw stops the engine it started when it exits).
+- `ttl_seconds` - idle time before the engine should be unloaded (default `1800`). Enforced by
+  `psw engine run` (see below); without it, an idle engine simply stays resident-warm.
+- `kill_on_exit` - `true` (default, clean-exit: psw stops the engine it started when it exits; the
+  cold start costs only ~2-4 s) or `false` (resident-warm: the engine stays up ~`ttl_seconds`
+  between calls).
 
 Ask it (harness mode is the default, and the builtin provider supports it):
 
@@ -142,8 +145,14 @@ Manual control:
 ```bash
 psw engine start [model]   # start (or attach) the engine
 psw engine status          # show whether it is running
+psw engine run [--ttl 30m] # start/attach + idle-TTL watchdog (stops the engine after --ttl without requests)
 psw engine stop            # stop it (only kills psw's own engine, verified by path)
 ```
+
+`psw engine run` is the idle-unload helper: it starts (or attaches to) the engine and then watches
+the lock file — every successful psw request refreshes the engine's idle clock, and when no request
+has come for `--ttl` (default: `ttl_seconds` from the config) the watchdog stops the engine and
+exits. Ctrl+C stops the engine and exits.
 
 A lock file (`engine.lock.json` in the config dir) records the engine PID, port, model and executable
 path, so `psw engine stop` never kills a llama-server you started yourself.

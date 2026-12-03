@@ -141,6 +141,14 @@ func (c *BuiltinClient) Teardown() error {
 	return nil
 }
 
+// EngineRunning reports whether the builtin engine is already up (lock
+// present, recorded PID alive and path-verified). The CLI uses it to warn
+// about the one-time model-load cost before the first request.
+func (c *BuiltinClient) EngineRunning() bool {
+	st, err := c.engine.Status()
+	return err == nil && st.Running
+}
+
 // ListModels reports the supported models that are present under ModelDir.
 // It does not start the engine.
 func (c *BuiltinClient) ListModels(ctx context.Context) ([]Model, error) {

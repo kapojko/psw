@@ -219,6 +219,50 @@ func (e *Engine) Status() (*StatusInfo, error) {
 	}, nil
 }
 
+// Watch is the request-refreshed idle-TTL watchdog (PLAN §1.2 E4). It polls
+// the lock file once a second: when the engine has served no successful
+// request for longer than ttl, it stops the engine (path-verified) and
+// returns stoppedByUs=true. It also exits when the engine is no longer
+// recorded or alive (stopped/killed externally). Returns ctx.Err() when the
+// context is cancelled (e.g. Ctrl+C).
+func (e *Engine) Watch(ctx context.Context, ttl time.Duration) (stoppedByUs bool, err error) {
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	lastPID := -1
+	for {
+		select {
+		case <-ctx.Done():
+			return false, ctx.Err()
+		case <-ticker.C:
+			lock, exists, rerr := readLock()
+			if rerr != nil {
+				continue // transient read error; retry next tick
+			}
+			if !exists {
+				e.log.Printf("watch: engine lock gone, exiting")
+				return false, nil
+			}
+			if lock.PID != lastPID {
+				e.log.Printf("watch: watching pid=%d model=%s ttl=%s", lock.PID, lock.ModelID, ttl)
+				lastPID = lock.PID
+			}
+			if !processAlive(lock.PID) {
+				e.log.Printf("watch: engine pid=%d no longer alive, exiting", lock.PID)
+				_ = removeLock()
+				return false, nil
+			}
+			idle := time.Since(lock.LastActive)
+			if idle > ttl {
+				e.log.Printf("watch: idle %s > ttl %s, stopping engine", idle.Round(time.Second), ttl)
+				if serr := e.Stop(); serr != nil {
+					return false, serr
+				}
+				return true, nil
+			}
+		}
+	}
+}
+
 // MarkActive refreshes the lock's last_active timestamp for TTL accounting.
 func (e *Engine) MarkActive() error {
 	lock, exists, err := readLock()

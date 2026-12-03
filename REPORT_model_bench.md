@@ -818,3 +818,34 @@ $b = "D:\Github\llama-prism\build-ptq1\bin\Release\llama-bench.exe"
 #   PTQ1_0: 83 t/s pp / 23.4 t/s tg  (with $env:GGML_PTQ1_FAST=0: 21.4 / 14.7)
 #   swap -m to the PQ2_0-MTP file and set $env:GGML_PQ2_REPACK_AVX2=1 for 51.4 / 24.1 (4B)
 ```
+
+## 13. Engine cold-start / model-load time (psw lifecycle input, 2026-12-03)
+
+Purpose: decide psw's default engine lifecycle policy (resident-warm vs clean-exit per PLAN
+§1.2 E2) on data — how much does paying the cold start on every invocation cost?
+
+Machine: dev laptop (i7-12700H, 24 GB). Binary: vendored `engine/win-x64-cpu/llama-server.exe`
+(`ptq1-cpu` @ `6e8cc2cea`), psw's exact start args: `-m <gguf> --jinja -c 4096 -np 1 --port 8137`
+(engine auto thread count = 6).
+
+Protocol: stopwatch from process spawn to first HTTP 200 on `/health` (250 ms poll) — i.e.
+exactly what `psw` pays in `Engine.waitReady`, including server init, weight load and KV/threadpool
+setup. Engine's own stderr logs: `%TEMP%\psw-load-4b-err.log`, `%TEMP%\psw-load-9b-err.log`
+("model loaded" lands ~1 ms before "listening").
+
+| model | file size | spawn→ready |
+|---|---|---|
+| Ternary-Bonsai-2-4B PTQ1_0 | 905.6 MB | **2.19 s** |
+| Ternary-Bonsai-2-9B PTQ1_0 | 1905 MB | **4.10 s** |
+
+The 1.87× time ratio tracks the 2.10× byte ratio — a bandwidth-bound load, no fixed overhead
+surprise. Caveat: page-cache state is unverified (both models had been run on this machine
+earlier and Windows keeps file pages in the standby list; flushing it needs admin). Even a fully
+cold read is bounded by the NVMe sequential rate (~3 GB/s → <1 s extra for either file), so
+expect the post-reboot numbers to be the same order of magnitude.
+
+**Reading for psw (PLAN §1.2):** on this machine the cold-start tax is 2–4 s, not minutes —
+so `kill_on_exit: true` (clean-exit, no RAM parked between sessions) costs only a few seconds per
+first query, while `false` (resident-warm default) trades ~2–5 GB of RAM for skipping exactly
+that. The TTL watchdog (`psw engine run --ttl`, PLAN E4) is what makes resident-warm safe in the
+background. Edge laptop (slower CPU/disk) will re-measure in Phase 5 acceptance.

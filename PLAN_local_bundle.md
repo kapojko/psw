@@ -15,8 +15,15 @@ services keyed on invariant `Name`) → per-machine cache `%APPDATA%/psw/index/m
 batched one pwsh call, cached per run; unresolvable names → plain "Unknown command"). Verified
 offline on `ternary-bonsai-2-4b`: tier-2 `Get-Printer` (PrintManagement, not in the corpus) found
 via the machine line and accepted; hallucinated `-Top` on a tier-2 cmdlet rejected; unit tests
-cover the resolver paths.**
-Next: §1.2 **Milestone D** — `psw engine run --ttl` watchdog (E4).**
+cover the resolver paths. §1.2 **Milestone D DONE**: `psw engine run --ttl` watchdog (E4) —
+request-refreshed idle TTL verified live (an in-flight query extended the engine's lifetime past
+the watchdog's own 30 s TTL; idle expiry stops the engine + removes the lock; Ctrl+C stops the
+engine too). **Phase 1.2 closure extras**: stderr progress indication for long runs (in-place
+"phase... Ns" line on TTY, phase lines on pipes; harness phases thinking/search k-3/validating/
+repair k-2 + engine cold-start notice + all providers) and measured engine model-load times
+(REPORT §13: 4B PTQ1_0 2.19 s, 9B 4.10 s spawn→ready on the dev laptop — cold start is seconds,
+not minutes, which feeds the default lifecycle-policy choice).**
+Next: Phase 2 (validation toolchain + execution suite) — see §2.**
 Single plan of record. Measurement record: `REPORT_model_bench.md` (this repo) and
 `README_ptq1-avx2-windows.md` on the engine branch (`D:\Github\llama-prism`, branch `ptq1-cpu`).
 `TODO_local_bundle.md` is deleted — its verified facts and measurements are superseded by those two.
@@ -255,7 +262,7 @@ fast path; `auto`/default = the 4b model).
 | # | Decision | Rationale |
 |---|---|---|
 | E1 | Three **modes for every provider**: `harness` (default), `command`, `question` | harness = native tool calling (search/submit + repair loop); command/question keep the current XML / free-text protocol. Orthogonal to provider — harness may also run against cloud providers (the tools are psw-side, so a cloud model + local corpus is valid). |
-| E2 | Engine lifecycle = **both modes via a `kill_on_exit` config flag**; default **resident-warm** | clean-exit = psw owns the engine via a Windows job object and kills it on psw exit (pays cold-start each run); resident-warm = psw detaches the engine so it survives across invocations, stopped by `psw engine stop` / TTL. psw is a short-lived CLI, so resident-warm cannot rely on kill-on-close job handles across invocations (unlike llama-swappy, which is a resident daemon holding the handle). |
+| E2 | Engine lifecycle = **both modes via a `kill_on_exit` config flag**; default **clean-exit** (revised 2026-12-03 after REPORT §13 measured the cold start at 2-4 s — parking 2-5 GB of RAM between sessions buys little) | clean-exit = psw owns the engine via a Windows job object and kills it on psw exit (pays cold-start each run); resident-warm = psw detaches the engine so it survives across invocations, stopped by `psw engine stop` / TTL. psw is a short-lived CLI, so resident-warm cannot rely on kill-on-close job handles across invocations (unlike llama-swappy, which is a resident daemon holding the handle). |
 | E3 | Own-engine recognition = **lock file + PID + exe-path verification** | psw writes `%APPDATA%/psw/engine.lock.json` with the PID; before any stop it resolves that PID's executable path and compares it to the recorded builtin engine path. Never terminates a PID whose path differs — this protects the user's other `llama-server` instances without renaming the binary. |
 | E4 | TTL helper = **Go subcommand `psw engine run --ttl`**, **request-refreshed** TTL | Every psw invocation refreshes `last_active` in the lock after a successful request; the watchdog stops the engine when `now - last_active > ttl` and exits. Without the watchdog, TTL degrades to lazy enforcement on the next `Ensure()`. |
 | E5 | Models are **external** during dev; config `model_dir` (e.g. `D:/Models`) | psw scans `model_dir` for the two supported PTQ1_0 GGUF basenames. Bundle model packaging is a Phase 5 concern. |
@@ -270,7 +277,7 @@ fast path; `auto`/default = the 4b model).
   "model": "auto",
   "port": 8137,
   "ttl_seconds": 1800,
-  "kill_on_exit": false,
+  "kill_on_exit": true,
   "threads": 0,
   "extra_args": [],
   "engine_dir": ""
@@ -278,8 +285,8 @@ fast path; `auto`/default = the 4b model).
 ```
 
 `model`: `auto` | `ternary-bonsai-2-4b` | `ternary-bonsai-2-9b` (or an explicit `.gguf` path);
-`auto` = smallest PTQ1_0 found (the 4b). `kill_on_exit`: `false` = resident-warm,
-`true` = clean-exit. `threads`: `0` = auto. PTQ1_0-CPU start args:
+`auto` = smallest PTQ1_0 found (the 4b). `kill_on_exit`: unset = clean-exit (default;
+set `false` for resident-warm). `threads`: `0` = auto. PTQ1_0-CPU start args:
 `--jinja -c 4096 -np 1 -t <n>` (no MTP/repack — those are PQ2_0-only).
 
 **Milestones** (each compiles + is runnable before the next starts):
@@ -289,7 +296,7 @@ fast path; `auto`/default = the 4b model).
 | **A — Engine slice** | Config (`builtin` section) + `internal/engine` lifecycle (lock / discover / `Ensure` / `Stop` / `Status` / port-conflict / crash-restart) + `builtin` provider + `psw engine start\|stop\|status` subcommands + docs. **command mode on builtin works offline** (`psw -m builtin/ternary-bonsai-2-4b "..."`). Validates lifecycle + recognition + stop before any harness work. | **DONE** (verified offline: status/start/stop path-verified, auto-spawn + attach, command-mode query on `ternary-bonsai-2-4b`, TTL `last_active` refresh, resident-warm + `kill_on_exit` clean-exit) |
 | **B — Harness** | LLM seam tool-calling extension + corpus search (tier-1: grep the shipped `util/corpus/*.jsonl`) + `internal/harness` loop (search cap 3, repair cap 2, `submit_command`→validator, nearest-match rejection rendering, final-answer extraction) + `--mode` flag (harness default). **Default `psw "..."` works offline end-to-end** (the §1.4 "done when"). | **DONE** (tool-calling seam on `builtin`; `internal/tools` corpus search + nearest-match; `internal/harness` loop + provisional AST validator via `powershell.Analyze`; `--mode harness\|command\|question`, harness default w/ graceful fallback; `powershell.Analyze` PS5.1-safe `CommandElements`/`CommandParameterAst`; verified offline on `ternary-bonsai-2-4b`: `Get-Process ... WorkingSet64 ...` and `Get-ChildItem -File -Recurse \| Where-Object ... 100MB` accepted; unit tests reject `-Top` hallucination + unknown cmdlet with nearest-match) |
 | **C — Machine knowledge (split indexes, D13)** | (a) Machine-state lines (installed modules, drives, services keyed on invariant `Name`) → small per-machine cache in the config dir, appended to the shipped baseline for `search`; (b) validator existence universe = tier-1 + lazy targeted `Get-Command <name>` reflection on submit for names missing from tier-1 (never grepped; nearest-match degrades to plain "unknown command" for tier-2 names). **No bulk tier-2 merge, no module-change invalidation of a big corpus.** D14 shell resolution (pwsh-first, warn + 5.1 fallback) belongs to this milestone. | **DONE** (D14: `internal/powershell/shell.go`; machine-state cache `<configdir>/index/machine-state.json` with 7-day TTL (`machine.go`), tier-1 modules excluded from the lines; lazy fallback `ReflectCommands` (`reflect.go`, structured params + aliases) wired through `ValidateCommandWithResolver` with a per-run cache (`harness.go`); verified offline on `ternary-bonsai-2-4b`: tier-2 `Get-Printer` accepted via machine line + lazy resolve, hallucinated param on a tier-2 cmdlet rejected, unknown names plain; unit tests cover resolver + search + TTL paths) |
-| **D — TTL watchdog** | `psw engine run --ttl` request-refreshed TTL helper (E4). | NOT STARTED |
+| **D — TTL watchdog** | `psw engine run --ttl` request-refreshed TTL helper (E4). | **DONE** (watchdog polls the lock 1/s; stops the path-verified engine when `now - last_active > ttl`, exits when the engine is gone externally; Ctrl+C stops the engine. `--ttl` is a Go duration, default `builtin.ttl_seconds`. Verified live: idle expiry at TTL with lock removed; a query during the run refreshed `last_active` and extended the lifetime; attach + fresh idle clock on start) |
 
 `docs/CODE.md` is updated at each step (repo rule) and the README gains an engine-usage
 section (folded into A/B, not a separate milestone).

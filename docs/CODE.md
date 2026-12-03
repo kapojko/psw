@@ -10,7 +10,8 @@ psw/
 │   │   ├── flags.go          # Flag definitions
 │   │   ├── config.go         # Interactive configuration wizard
 │   │   ├── clipboard.go      # Clipboard functionality
-│   │   ├── engine.go         # 'psw engine <start|stop|status>' subcommand
+│   │   ├── engine.go         # 'psw engine <start|stop|status|run>' subcommand
+│   │   ├── progress.go       # stderr-only "phase... Ns" progress indicator
 │   │   └── root.go           # Root command and execution logic
 │   ├── config/               # Configuration management
 │   │   ├── config.go         # Config struct, load/save
@@ -79,7 +80,8 @@ Handles all user interaction:
   3. StepFun API key setup
   4. Default model selection (fetches available models)
 - **clipboard.go**: Copy command to Windows clipboard using PowerShell
-- **engine.go**: `psw engine <start|stop|status|ttl>` subcommand driving the builtin engine lifecycle
+- **engine.go**: `psw engine <start|stop|status|run>` subcommands driving the builtin engine lifecycle. `run [--ttl]` is the request-refreshed idle-TTL watchdog (PLAN §1.2 E4): it starts or attaches to the engine, refreshes `last_active` (fresh session = fresh idle clock), then polls the lock once a second via `engine.Engine.Watch` and stops the engine (path-verified) once it has served no request for `--ttl` (default `builtin.ttl_seconds`). Ctrl+C stops the engine too.
+- **progress.go**: `progress` renders long waits on **stderr only** (stdout stays pipeable): on a TTY a single line is rewritten in place once a second (`model thinking... 12s`), on non-TTY stderr a line is printed per phase change; `done in Ns` is printed when the wait was >= 2 s. Used around the harness run, the single-shot LLM call (all providers) and `engine start`/`run` model-load waits, plus the one-time "local engine is not running — starting it" notice in root.go.
 - **root.go**: Main command execution - parses args, loads config, creates LLM client, resolves the operation mode, and dispatches to the harness loop or the single-shot path. Hosts the `engine` subcommand and the clean-exit teardown (builtin + `kill_on_exit`).
   - **Operation modes** (`--mode`, default `harness`): 
     - `harness` (default): the tool-calling search→compose→submit→repair loop (§1.3). Used when the client implements `llm.ToolCallingClient`; otherwise gracefully falls back to `command`.
@@ -102,11 +104,11 @@ LLM client abstraction:
 - **openrouter.go**: OpenRouter implementation using go-openai library with direct HTTP for model listing
 - **openai-compatible.go**: OpenAI Compatible implementation (local server)
 - **stepfun.go**: StepFun implementation using go-openai library (API key only, hardcoded endpoint)
-- **builtin.go**: Builtin provider. On each request it calls `engine.Ensure()` to start or attach to the in-repo llama.cpp engine, then issues an OpenAI-compatible chat request to `127.0.0.1:<port>/v1` and refreshes the engine idle timestamp. Implements `ToolCallingClient` (`ChatCompletionWithTools`) so the local PTQ1 model can drive the harness tool loop.
+- **builtin.go**: Builtin provider. On each request it calls `engine.Ensure()` to start or attach to the in-repo llama.cpp engine, then issues an OpenAI-compatible chat request to `127.0.0.1:<port>/v1` and refreshes the engine idle timestamp (`MarkActive` — the request-refresh side of the E4 TTL). Implements `ToolCallingClient` (`ChatCompletionWithTools`) so the local PTQ1 model can drive the harness tool loop. `EngineRunning()` lets the CLI warn about the one-time model-load cost.
 
 ### internal/harness
 Harness mode (PLAN §1.3/§1.4) - the tool-calling loop that produces a validated command:
-- **harness.go**: `Run(ctx, client, model, request, Options)` drives `search -> compose -> submit_command -> (repair)`. Owns the conversation history, executes the two tools, enforces the search (3) and repair (2) caps and the round cap (8). Returns a `Result` (command, explanation, accepted, problems, counts, fallback flag). The system prompt is the fully procedural §1.3 prompt + a short environment block.
+- **harness.go**: `Run(ctx, client, model, request, Options)` drives `search -> compose -> submit_command -> (repair)`. Owns the conversation history, executes the two tools, enforces the search (3) and repair (2) caps and the round cap (8). Returns a `Result` (command, explanation, accepted, problems, counts, fallback flag). The system prompt is the fully procedural §1.3 prompt + a short environment block. `Options.Note(label)` is an optional progress hook the loop feeds phase labels into ("model thinking", "searching corpus (k/3)", "validating command", "repairing (k/2)") — the harness itself never prints.
 - **validator.go**: `ValidateCommand(command, idx)` is the provisional validator - runs `powershell.Analyze` (AST) and checks syntax + cmdlet existence + parameter existence against the corpus universe, each with a nearest-match suggestion. The corpus (not a hardcoded list) is the universe; single-word / `$`-prefixed tokens are skipped to avoid false positives. `ValidateCommandWithResolver(command, idx, resolver)` adds the PLAN D13 lazy fallback: names missing from the tier-1 corpus are batched to a `CommandResolver` (one call per submit); resolved names are accepted with their parameters checked against the reflected metadata, unresolvable names degrade to a plain "Unknown command" (no nearest-match for tier-2 names). `ValidateCommand` = the same function with a nil resolver (old behavior, used by unit tests).
 
 ### internal/tools
@@ -117,7 +119,7 @@ Tool definitions + the searchable corpus (PLAN §1.3):
 
 ### internal/engine
 Lifecycle of the single builtin (in-repo) offline `llama-server.exe` (PLAN §1.2):
-- **engine.go**: `Engine` with `Ensure(ctx, model)` (attach to a healthy recorded engine, else stop/replace or spawn a new one and wait for readiness), `Stop()` (path-verified terminate), `Status()`, `MarkActive()`. Spawns the engine detached (survives psw exit; resident-warm default) and records an `engine.lock.json`.
+- **engine.go**: `Engine` with `Ensure(ctx, model)` (attach to a healthy recorded engine, else stop/replace or spawn a new one and wait for readiness), `Stop()` (path-verified terminate), `Status()`, `MarkActive()`, and `Watch(ctx, ttl)` — the E4 watchdog loop (1 s lock poll; stops the engine on idle > ttl, exits when the engine is gone externally, `ctx.Err()` on cancel). Spawns the engine detached (it survives psw exit unless clean-exit stops it — the default, PLAN §1.2 E2) and records an `engine.lock.json`.
 - **discover.go**: Resolves a model selection (`auto`, a supported id like `ternary-bonsai-2-4b`, or a `.gguf` path) to an absolute GGUF path under `model_dir`. Supported dev models are the two PrismML Ternary-Bonsai PTQ1_0 CPU variants.
 - **lock.go**: `Lock` record (PID, port, model id/file, engine exe path, timestamps) persisted in the config dir; this is how psw recognizes "its own" engine across invocations without killing a user's foreign llama-server.
 - **process.go**: Windows process helpers — `tasklist` liveness, PowerShell `Get-Process` path lookup, `taskkill /F /T` terminate.
@@ -301,7 +303,7 @@ Lists all files recursively in the current directory
       "model": "auto",
       "port": 8137,
       "ttl_seconds": 1800,
-      "kill_on_exit": false
+      "kill_on_exit": true
     }
   },
   "default_model": {

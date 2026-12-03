@@ -85,8 +85,10 @@ type BuiltinConfig struct {
 	// KillOnExit selects the engine lifecycle: true = clean-exit (psw kills
 	// the engine it started when psw exits); false = resident-warm (the
 	// engine survives across psw invocations, stopped via 'psw engine stop'
-	// or the TTL watchdog). Default false.
-	KillOnExit bool `json:"kill_on_exit"`
+	// or the TTL watchdog). Unset = clean-exit (the default: the measured
+	// cold start is only ~2-4 s, REPORT §13, so parking RAM between sessions
+	// buys little).
+	KillOnExit *bool `json:"kill_on_exit,omitempty"`
 	// Threads is the CPU thread count passed as -t. 0 = let the engine decide.
 	Threads int `json:"threads,omitempty"`
 	// ExtraArgs are appended verbatim to the llama-server command line.
@@ -120,6 +122,12 @@ func (c *BuiltinConfig) GetPort() int {
 		return DefaultBuiltinPort
 	}
 	return c.Port
+}
+
+// GetKillOnExit returns the lifecycle selection; an unset value means
+// clean-exit (true).
+func (c *BuiltinConfig) GetKillOnExit() bool {
+	return c.KillOnExit == nil || *c.KillOnExit
 }
 
 // GetTTLSeconds returns the configured TTL, or the default when unset.

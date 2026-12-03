@@ -2,7 +2,10 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os"
+	"os/signal"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -30,7 +33,7 @@ func loadBuiltinEngine(verbose bool) (*engine.Engine, *config.Config, error) {
 
 func newEngineCommand() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "engine <start|stop|status>",
+		Use:   "engine <start|stop|status|run>",
 		Short: "Manage the builtin offline llama.cpp engine",
 		Long: `Manage the builtin (in-repo) offline llama.cpp engine.
 
@@ -45,6 +48,7 @@ whether it is running, and 'stop' to unload it.`,
 	cmd.AddCommand(newEngineStartCommand())
 	cmd.AddCommand(newEngineStopCommand())
 	cmd.AddCommand(newEngineStatusCommand())
+	cmd.AddCommand(newEngineRunCommand())
 	return cmd
 }
 
@@ -62,7 +66,10 @@ func newEngineStartCommand() *cobra.Command {
 			if len(args) == 1 {
 				modelSel = args[0]
 			}
+			prog := newProgress()
+			prog.begin("starting engine (model load can take a minute)")
 			res, err := eng.Ensure(context.Background(), modelSel)
+			prog.stop()
 			if err != nil {
 				return err
 			}
@@ -130,4 +137,71 @@ func newEngineStatusCommand() *cobra.Command {
 			return nil
 		},
 	}
+}
+
+func newEngineRunCommand() *cobra.Command {
+	var ttl time.Duration
+	cmd := &cobra.Command{
+		Use:   "run",
+		Short: "Run the engine with an idle-TTL watchdog",
+		Long: `Start (or attach to) the builtin engine and enforce the idle TTL while you
+work: every successful psw request refreshes the engine's idle clock, and
+when it has served no request for --ttl the watchdog stops the engine and
+exits. With --ttl omitted, builtin.ttl_seconds from the config is used.
+
+Ctrl+C stops the engine and exits.`,
+		Args: cobra.NoArgs,
+		RunE: func(c *cobra.Command, args []string) error {
+			eng, cfg, err := loadBuiltinEngine(false)
+			if err != nil {
+				return err
+			}
+			bc := cfg.Providers.Builtin
+			if ttl <= 0 {
+				ttl = time.Duration(bc.GetTTLSeconds()) * time.Second
+			}
+			ctx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt)
+			defer stopSignals()
+
+			prog := newProgress()
+			prog.begin("starting engine (model load can take a minute)")
+			res, err := eng.Ensure(ctx, bc.GetModel())
+			prog.stop()
+			if err != nil {
+				return err
+			}
+			// A fresh `run` session gets a fresh idle clock, not whatever the
+			// previous session left behind.
+			if err := eng.MarkActive(); err != nil {
+				return fmt.Errorf("refresh last_active: %w", err)
+			}
+			if res.StartedByUs {
+				fmt.Printf("builtin engine started: %s\n", res.Endpoint.BaseURL)
+			} else {
+				fmt.Printf("builtin engine already running: %s\n", res.Endpoint.BaseURL)
+			}
+			fmt.Printf("watching idle ttl=%s (Ctrl+C stops the engine)\n", ttl)
+
+			stoppedByUs, err := eng.Watch(ctx, ttl)
+			switch {
+			case err != nil && !errors.Is(err, context.Canceled):
+				return err
+			case ctx.Err() != nil:
+				// Ctrl+C: stop the engine too (decided in the Milestone D session).
+				fmt.Print("stopping engine... ")
+				if serr := eng.Stop(); serr != nil {
+					fmt.Printf("failed: %v\n", serr)
+					return serr
+				}
+				fmt.Println("engine stopped")
+			case stoppedByUs:
+				fmt.Println("engine idle for ttl — unloaded")
+			default:
+				fmt.Println("engine is no longer running — watchdog exited")
+			}
+			return nil
+		},
+	}
+	cmd.Flags().DurationVar(&ttl, "ttl", 0, "idle time before the watchdog stops the engine (e.g. 30m; default: builtin.ttl_seconds from config)")
+	return cmd
 }

@@ -128,8 +128,9 @@ func runRoot(cmd *cobra.Command, args []string) error {
 	}
 
 	// Clean-exit lifecycle for the builtin engine (PLAN §1.2 E2): if this run
-	// started the engine and kill_on_exit is set, stop it when psw exits.
-	if bc, ok := providerCfg.(*config.BuiltinConfig); ok && bc.KillOnExit {
+	// started the engine and clean-exit is selected (the default), stop it
+	// when psw exits.
+	if bc, ok := providerCfg.(*config.BuiltinConfig); ok && bc.GetKillOnExit() {
 		if tc, ok := client.(interface{ Teardown() error }); ok {
 			defer func() {
 				if terr := tc.Teardown(); terr != nil && flags.Verbose {
@@ -160,15 +161,25 @@ func runRoot(cmd *cobra.Command, args []string) error {
 		}
 	}
 
+	// One-time notice when the builtin engine needs a cold start: the model
+	// load dominates the first request's latency (PLAN Phase 5 CLI UX).
+	if bc, ok := client.(*llm.BuiltinClient); ok && !bc.EngineRunning() {
+		fmt.Fprintln(os.Stderr, "local engine is not running — starting it (model load can take a minute)")
+	}
+
 	// Harness mode (default): tool-calling search -> compose -> submit -> repair loop.
 	if mode == "harness" {
 		tc, ok := client.(llm.ToolCallingClient)
 		if ok {
+			prog := newProgress()
+			prog.begin("model thinking")
 			res, err := harness.Run(ctx, tc, modelRef.ModelID, userPrompt, harness.Options{
 				EnvBlock:    powershell.EnvironmentBlock(),
 				MaxSearches: 3,
 				MaxRepairs:  2,
+				Note:        prog.setLabel,
 			})
+			prog.stop()
 			if err != nil {
 				return fmt.Errorf("harness: %w", err)
 			}
@@ -193,7 +204,10 @@ func runRoot(cmd *cobra.Command, args []string) error {
 		messages = prompt.BuildMessages(userPrompt)
 	}
 
+	prog := newProgress()
+	prog.begin("model thinking")
 	response, err := client.ChatCompletion(ctx, modelRef.ModelID, messages)
+	prog.stop()
 	if err != nil {
 		return fmt.Errorf("LLM request failed: %w", err)
 	}

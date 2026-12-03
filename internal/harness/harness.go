@@ -49,6 +49,10 @@ type Options struct {
 	// (PLAN D13). When nil, the harness reflects them on the machine via
 	// powershell.ReflectCommands (batched, cached per run).
 	Resolver CommandResolver
+	// Note, when non-nil, receives short human-readable phase labels ("model
+	// thinking", "searching corpus (2/3)", ...) for progress indication.
+	// The harness never prints anything itself.
+	Note func(label string)
 }
 
 // Run drives the search -> compose -> submit -> repair loop to completion.
@@ -101,20 +105,20 @@ func Run(ctx context.Context, client llm.ToolCallingClient, model, userRequest s
 				}
 			}
 			if len(todo) > 0 {
-					if refl, rerr := powershell.ReflectCommands(todo); rerr == nil {
-						for _, n := range todo {
-							rc, ok := refl[strings.ToLower(n)]
-							if !ok {
-								continue
-							}
-							cmds := make([]tools.Param, 0, len(rc.Params))
-							for _, p := range rc.Params {
-								cmds = append(cmds, tools.Param{Name: p.Name, Aliases: p.Aliases})
-							}
-							cache[n] = tools.Command{Name: rc.Name, Params: cmds}
+				if refl, rerr := powershell.ReflectCommands(todo); rerr == nil {
+					for _, n := range todo {
+						rc, ok := refl[strings.ToLower(n)]
+						if !ok {
+							continue
 						}
+						cmds := make([]tools.Param, 0, len(rc.Params))
+						for _, p := range rc.Params {
+							cmds = append(cmds, tools.Param{Name: p.Name, Aliases: p.Aliases})
+						}
+						cache[n] = tools.Command{Name: rc.Name, Params: cmds}
 					}
 				}
+			}
 			out := make(map[string]tools.Command, len(names))
 			for _, n := range names {
 				if c, ok := cache[n]; ok {
@@ -138,8 +142,14 @@ func Run(ctx context.Context, client llm.ToolCallingClient, model, userRequest s
 	lastCommand, lastExplain := "", ""
 	lastProblems := []string{}
 	sawSubmit := false
+	note := func(label string) {
+		if opts.Note != nil {
+			opts.Note(label)
+		}
+	}
 
 	for round := 0; round < maxRounds; round++ {
+		note("model thinking")
 		resp, err := client.ChatCompletionWithTools(ctx, model, messages, spec)
 		if err != nil {
 			return nil, err
@@ -178,6 +188,7 @@ func Run(ctx context.Context, client llm.ToolCallingClient, model, userRequest s
 					continue
 				}
 				searches++
+				note(fmt.Sprintf("searching corpus (%d/%d)", searches, maxSearches))
 				messages = append(messages, llm.Message{Role: "tool", ToolCallID: tc.ID, Content: idx.Search(args.Pattern)})
 			case "submit_command":
 				var args struct {
@@ -190,6 +201,7 @@ func Run(ctx context.Context, client llm.ToolCallingClient, model, userRequest s
 				}
 				sawSubmit = true
 				lastCommand, lastExplain = args.Command, args.Explanation
+				note("validating command")
 				problems := ValidateCommandWithResolver(args.Command, idx, resolver)
 				lastProblems = problems
 				if len(problems) == 0 {
@@ -200,6 +212,7 @@ func Run(ctx context.Context, client llm.ToolCallingClient, model, userRequest s
 					return finish(args.Command, args.Explanation, problems, searches, repairs), nil
 				}
 				repairs++
+				note(fmt.Sprintf("repairing (%d/%d)", repairs, maxRepairs))
 				messages = append(messages, llm.Message{Role: "tool", ToolCallID: tc.ID, Content: renderRejected(problems)})
 			default:
 				messages = append(messages, llm.Message{Role: "tool", ToolCallID: tc.ID, Content: "unknown tool: " + tc.Name})
