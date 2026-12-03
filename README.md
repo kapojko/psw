@@ -251,6 +251,25 @@ shown; `-c` copies it, `-e` offers to run it.
 **Command / question modes**: your input is combined with a system prompt, sent to the configured provider,
 and the response (PowerShell command + brief explanation, or a plain answer) is displayed.
 
+### Thinking is extracted — and put back (builtin engine)
+
+With `-v` you see the model's thinking. The engine returns it **separately** from the answer, in the
+non-standard `reasoning_content` field, and psw **echoes it back** on every assistant message of the
+tool loop. That is not cosmetic:
+
+- the model keeps seeing its own earlier reasoning while it searches and repairs;
+- the re-rendered prompt stays token-identical to what the model actually generated, so llama-server
+  reuses its KV cache. Without the echo the template renders an *empty* think block, the prompt
+  diverges from the cache, and **every round re-prefills the whole conversation** — dead slow on CPU.
+
+This behavior depends on the model's **chat template**, not on psw. The bundled Ternary-Bonsai
+(Qwen3-style) template re-inserts `reasoning_content` for assistant turns after the last user query —
+exactly the tool-loop case. Other templates differ: newer Qwen templates strip historical thinking
+unless given `preserve_thinking` / `preserve_reasoning` (engine flag `--reasoning-preserve`, on by
+default in the bundled build), and some ignore the field entirely. If you switch the builtin model,
+re-check this — e.g. watch the `timings` prefill token counts across rounds with `-v`: later rounds
+should prefill only the new tool results, not the whole history.
+
 ## License
 
 MIT

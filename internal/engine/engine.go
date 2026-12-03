@@ -277,9 +277,20 @@ func (e *Engine) buildArgs(modelPath string) []string {
 	args := []string{
 		"-m", modelPath,
 		"--jinja",
-		"-c", "4096",
+		"-c", "8192",
 		"-np", "1",
 		"--port", strconv.Itoa(e.port),
+		// HF-card sampling for thinking mode (Ternary-Bonsai model cards).
+		// Explicit so we do not rely on engine/GGUF defaults; presence_penalty
+		// has no GGUF metadata key and must be passed here. ExtraArgs come
+		// last and can override any of these.
+		"--temp", "1.0",
+		"--top-p", "0.95",
+		"--top-k", "20",
+		"--min-p", "0",
+		"--presence-penalty", "1.0",
+		"--repeat-penalty", "1.0",
+		"--repeat-last-n", "64",
 	}
 	if e.cfg.Threads > 0 {
 		args = append(args, "-t", strconv.Itoa(e.cfg.Threads))

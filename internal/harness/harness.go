@@ -171,7 +171,7 @@ func Run(ctx context.Context, client llm.ToolCallingClient, model, userRequest s
 			trace("thinking", resp.Reasoning)
 		}
 
-		asst := llm.Message{Role: "assistant", Content: resp.Content}
+		asst := llm.Message{Role: "assistant", Content: resp.Content, Reasoning: resp.Reasoning}
 		for _, tc := range resp.ToolCalls {
 			asst.ToolCalls = append(asst.ToolCalls, tc)
 			trace("tool-call", formatToolCall(tc))
