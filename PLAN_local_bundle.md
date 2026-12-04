@@ -1,6 +1,6 @@
 # PLAN: local (offline) inference bundle for `psw`
 
-Status: **in progress (rev. 12 — Phase 1.1 corpus COMPLETE: 439/439 tier-1 cards (incl. D12 networking
+Status: **in progress (rev. 13 — Phase 1.1 corpus COMPLETE: 439/439 tier-1 cards (incl. D12 networking
 modules) + 10/10 recipes, `validate` 449/449 clean; §1.2 engine binary DONE (pinned CPU build vendored at
 `engine/win-x64-cpu/`, llama.cpp `ptq1-cpu` @ `6e8cc2cea`); §1.2 **Milestone A DONE**: `internal/engine`
 lifecycle + `builtin` provider + `psw engine start|stop|status`, verified offline. §1.2 **Milestone B
@@ -24,8 +24,11 @@ repair k-2 + engine cold-start notice + all providers) and measured engine model
 (REPORT §13: 4B PTQ1_0 2.19 s, 9B 4.10 s spawn→ready on the dev laptop — cold start is seconds,
 not minutes, which feeds the default lifecycle-policy choice). **Phase 5 DONE**: dev installer
 (`build_install.ps1` + `models.psd1`) + runtime model-dir fallback, verified on the dev machine;
-the redistributable bundle moved to Phase 6 (no design yet).**
-Next: Phase 2 (validation toolchain + execution suite) — see §2.**
+the redistributable bundle moved to Phase 6 (no design yet). **Rev. 13 revision**: Phase 2.5
+(trace → triage → harness-iteration loop) inserted between the suite and model selection,
+with a convergence gate on Phase 3 — motivated by two real 4B traces whose failures were
+all harness/knowledge-side while the model's agentic mechanics were clean (§2.5).**
+Next: Phase 2 (validation toolchain + execution suite), then the Phase 2.5 iteration loop — see §2.**
 Single plan of record. Measurement record: `REPORT_model_bench.md` (this repo) and
 `README_ptq1-avx2-windows.md` on the engine branch (`D:\Github\llama-prism`, branch `ptq1-cpu`).
 `TODO_local_bundle.md` is deleted — its verified facts and measurements are superseded by those two.
@@ -35,7 +38,7 @@ scope was dropped during Phase 1.1: the 5.1 constraint taxes small models withou
 observed failure class, and Win11 24H2's backported 5.1 makes the portability gate machine-ambiguous.
 Local mode probes `$PSVersionTable` at startup and requires PS7 with a friendly install hint).
 bash/zsh support is deferred to a follow-up phase
-after the whole chain (harness → validation → model → bundle) works end-to-end for PowerShell.
+after the whole chain (harness → validation → trace-triage iteration → model → bundle) works end-to-end for PowerShell.
 **Flagged deviation** from the original goal (Windows + Linux): the model chosen here must be
 re-validated for bash in that phase, not assumed to transfer.
 
@@ -48,7 +51,8 @@ A skipped Phase 4 is a success, not a gap.
 |---|---|---|
 | 1 | Embedded harness: knowledge corpus (first step), local provider/engine, tools, repair loop | DONE (1.1 corpus committed; 1.2 A-D verified offline; §1.4 done-when met) |
 | 2 | Validation toolchain + execution suite, built and tested inside the harness | NOT STARTED |
-| 3 | Model selection & measurements: dev candidate 4B PTQ1_0 (CPU-first), PQ2_0-MTP as the GPU/MTP arm, other ready models only if needed | NOT STARTED |
+| 2.5 | Trace recording + failure triage + harness-iteration loop (convergence gate before model comparison) | NOT STARTED |
+| 3 | Model selection & measurements: dev candidate 4B PTQ1_0 (CPU-first), PQ2_0-MTP as the GPU/MTP arm, other ready models only if needed | NOT STARTED (entry gated on Phase 2.5 convergence) |
 | 4 | LoRA / training (conditional — only if Phase 3 finds no ready model that is both speedy and good) | NOT STARTED |
 | 5 | psw integration: dev installer (`build_install.ps1` + `models.psd1`) + runtime model-dir fallback | DONE (verified on the dev machine; redistributable bundle moved to Phase 6) |
 | 6 | Redistributable offline bundle | NOT STARTED (no design yet) |
@@ -73,6 +77,7 @@ A skipped Phase 4 is a success, not a gap.
 | D12 | **Tier-1 whitelist extends to the in-box Windows networking query modules — `NetTCPIP`, `NetConnection`, `DnsClient` (+57 cards)**; `NetAdapter` (78 commands) and `NetSecurity` (106) stay tier-2 | Motivated by a real gate failure, not a hunch: the `port-owner` recipe's canonical answer `Get-NetTCPConnection` (NetTCPIP) was rejected by the curated-text gate as an unresolved name, because the whitelist covered only `Microsoft.PowerShell.*` — the standard port→PID answer was unshippable. These three modules are the read-only troubleshooting surface (`Get-NetTCPConnection`, `Get-NetUDPEndpoint`, `Test-NetConnection`, `Get-NetIPConfiguration`, `Get-NetRoute`, `Get-NetIPAddress`, `Get-NetConnectionProfile`, `Resolve-DnsName`, `Get-DnsClientServerAddress`…), i.e. answers to the observed network questions; 57 cards ≈ 1 h / ≈$0.7 at probe rates, and the write-side cards (`Set-`/`New-`/`Remove-Net*`, firewall-class operations) cost nothing at inference time because grep is selective. `NetAdapter`/`NetSecurity` are configuration/RDMA/QoS/VM surfaces whose read-only members are rare in the observed families: 184 more cards for little likely gain, so they stay tier-2 (runtime name-only lines) and can be promoted later on usage data. **Done 2026-12-03**: 57/57 cards authored (55 gate-verified + 2 hand-fixed), `validate` 449/449 clean, 76 min / $0.66 |
 | D13 | **Search corpus = shipped baseline only** (tier-1 cards + recipes + small machine-state lines); machine-wide reflection is demoted to a **lazy validator fallback**, never grepped | Tier-2 name-only lines carry no actionable knowledge (no descriptions/parameters, nothing for auto-expand) and steal the ~300-token grep budget on broad patterns — the same failure the D12 whitelist prevents. But the validator universe must stay machine-wide: baseline-only validation false-rejects *correct* commands using installed-module cmdlets (`Get-ADUser` on a machine with ActiveDirectory) — an unrepairable rejection that burns both repair rounds and tells the user a real cmdlet doesn't exist. Split indexes: search = baseline + machine-state cache; validation = tier-1 + targeted per-name `Get-Command` reflection on submit for names missing from tier-1. Kills the bulk tier-2 merge + module-change cache-invalidation machinery. Optional later: exact-name-only tier-2 lookup in search, if Phase 3 data shows a need |
 | D14 | **All psw-side PowerShell (parse/validate, env probe, execution) resolves `pwsh` first; if absent, warn once and fall back to Windows PowerShell 5.1** | The PS7 parser accepts 5.1-style code, but the 5.1 parser rejects PS7-only syntax (ternary, `??`, `&&`/`||`) — parsing under 5.1 false-rejects correct PS7 commands in the repair loop, and execution must run under the engine the env block advertises. Relaxes D11's "requires PS7" to expect-and-warn: PS5-style output stays fine everywhere; PS7-only code on a 5.1-only machine is a warned, degraded case. Implemented in `internal/powershell/shell.go` (parse/env/execute on the resolved shell; CLI prints the warning once, except in question mode) |
+| D15 | **Harness improvement is a closed, instrumented loop: record full traces → triage failures by attribution → fix → re-run the frozen suite; model comparison (Phase 3) only after harness convergence** (rev. 13, §2.5) | Two real 4B traces (2026-12-04: `.exe` file search, free VRAM/RAM) failed entirely on harness/knowledge grounds — search ranking + cap semantics, missing CIM/GPU knowledge, validator scope — while the model's tool-calling mechanics were clean. For a weak model the harness is the dominant lever at the easy tier; comparing models or training through an unconverged harness misattributes fixable failures to the model and risks the most expensive mistake in the plan (needless LoRA). Tool *output* is prompting for a small model: result rendering iterates in the same loop; the tool *schema* stays frozen (D4) |
 
 ## Targets (definition of done for the model question)
 
@@ -86,6 +91,8 @@ The earlier fixed ≥80 % gate was dropped as ungrounded. Targets are tiered and
   the harness fails (repair loop, candidates, clarifying question).
 - **Decisions ride on harness-mode metrics.** Every evaluation runs paired bare/harness (§2.2);
   ship / training / escalation gates use the harness numbers, bare is the attribution baseline.
+  The harness itself is iterated to convergence first (Phase 2.5, D15), so model comparisons
+  never ride on fixable harness failures.
   Harness A/B arms: **search policy** (grounded-mandatory vs encouraged, §1.3) and thinking on/off (D5).
 - Validity is reported **both first-shot and post-repair** (≤2 repair rounds). Post-repair is the
   user-experienced number; first-shot is the diagnostic.
@@ -324,7 +331,10 @@ teaching a query DSL. **Result ranking (v1 scope, D13):** the search corpus is t
 recipes and the small machine-state lines; tier-2 local-module names are validator-only and never
 grepped, so the ~300-token hit cap is never spent on name-only noise.
 The schema is frozen as of the D4 verification check — teacher data in Phase 4
-is generated against exactly this format.
+is generated against exactly this format. **Frozen schema ≠ frozen rendering (D15):** result
+*rendering* — hit ranking, cap accounting, limit/no-match messages, rejection text — is explicitly
+iterable inside the Phase 2.5 loop. Tool output is most of what a small model reads; a wording
+change there is a prompt change and is measured like one.
 
 **System prompt** (~200 tokens, static prefix; **fully procedural** — no rule may depend on the model
 assessing its own confidence, which is poorly calibrated at 4B: it hallucinates confidently, so
@@ -458,7 +468,12 @@ bare mode shows where a gain came from (harness vs model).
    dangerous-verb denylist as a safety net;
 5. run `assert.ps1`; record `{task, mode, command, static_json, executed, exit, assert_json,
    repairs, first_shot_ok, final_ok, latency}` into `util/results/<run-id>/results.jsonl` —
-   the harness's speed cost is measured, not assumed.
+   the harness's speed cost is measured, not assumed. **Full conversation traces are persisted
+   alongside** (`traces.jsonl`: system prompt, user request, every assistant turn incl. reasoning,
+   every tool call with arguments, every tool *result* verbatim, validator rejections, per-turn
+   timings) — Phase 2.5 triage reads these, not console scrollback. Per-turn counters distinguish
+   searches *issued* vs *executed* vs *limit-rejected* (a parallel-call turn can exhaust the budget
+   invisibly; the run summary must not hide that).
 
 Task set: **≥35 tasks (prefer 50+** — at 35 tasks a single flip moves the score ~3 %, so report
 counts, not just percentages), split into **two scored tiers** with operational definitions:
@@ -488,11 +503,82 @@ are reproducible.
 **Done when**: re-scoring the two legacy runs (4B×3, 9B×13) through the suite reproduces the
 human-review verdicts on all mechanically-decidable rows, with zero human input.
 
-## Phase 3 — Model selection & measurements (the decision point)
+## Phase 2.5 — Trace → triage → harness iteration (the improvement loop, D15)
+
+Between the suite (Phase 2) and model selection (Phase 3). Rationale: for a weak model the
+harness + knowledge share dominates easy-tier results (working split ~60 % model / 30 % harness /
+10 % prompting, task-dependent — at the easy tier of a narrow-domain tool the harness/knowledge
+share is larger; the model dominates the medium-tier *ceiling*). The two founding traces
+(2026-12-04, `ternary-bonsai-2-4b`) failed entirely on harness/knowledge grounds while the model's
+agentic mechanics were clean. The loop exhausts mechanical fixes before any failure is attributed
+to the model.
+
+### 2.5.1 Trace recording (first deliverable)
+
+Every suite run (both modes) persists full traces per §2.2 step 5. Interactive `-v` runs are
+debugging aids, not the record; triage works from `util/results/<run-id>/traces.jsonl`.
+
+### 2.5.2 Failure triage (attribution before fixing)
+
+Each failed or degraded task is classified from its trace into one primary bucket:
+
+| bucket | example (observed) | fix route |
+|---|---|---|
+| **knowledge gap** | no CIM-class/GPU/VRAM knowledge anywhere in the corpus; `Win32_PhysicalMemory` vs `Win32_OperatingSystem` trap | corpus recipe / card text (§1.1 pipeline, execution-verified) |
+| **harness mechanic** | parallel tool calls burned the 3-search budget in one turn; the one good pattern was limit-rejected, never executed | loop/cap/accounting change (§1.3/§1.4) |
+| **validator scope** | `-ExpandProperty a, b` (array into `[string]`) false-accepted; deprecated `Get-WmiObject` accepted via a WindowsCompatibility proxy function | new validator layer (§2.1) or resolver policy |
+| **prompt / tool wording** | "Compose from what you have" after zero useful searches instructed hallucination; no-match results gave no vocabulary guidance | rendering/prompt change, measured as an A/B arm |
+| **model reasoning** | genuine composition failure with adequate knowledge and budget | stays attributed to the model → Phase 3/4 input |
+
+The triage report (counts per bucket per family) is a run artifact. A task may carry secondary
+buckets, but the primary one decides the fix route. The 60/30/10 split is a triage heuristic,
+not a constant.
+
+### 2.5.3 Iteration loop and convergence gate
+
+1. Pick the highest-count fixable family from the triage report; implement **one** change
+   (corpus recipe, harness mechanic, validator layer, or rendering).
+2. Re-run the **frozen suite** (same tasks, seed, sampler; harness revision recorded) and
+   re-triage. Record the per-family delta — a fix that moves only its triggering anecdote
+   and regresses another family is reverted.
+3. Repeat until the **convergence gate**: easy tier ~100 % on the dev candidate, and two
+   consecutive iterations with no family-level gain on medium. Remaining failures are then
+   model-attributed by construction, and Phase 3 comparison is meaningful.
+
+Guardrails: every change ties to an observed failure family (no speculative machinery); D1
+holds — triage is analysis of deterministic traces, never an LLM judge in scoring; the eval
+slice stays instance-disjoint and frozen (§4.2), with real user traces feeding the taxonomy
+the same way REPORT §8 did: **real trace → family → suite task → fix → verify**. That pipeline
+is what keeps the loop from overfitting the harness to the suite.
+
+### 2.5.4 Iteration-1 backlog (from the two founding traces)
+
+- **Search ranking + installer corpus** (`.exe`-search trace): substring noise (`ls`/`dir` inside
+  "Controls"/"SddlString"/"rmdir") buried the target cmdlet past the 20-line cap; aliases were not
+  searched; the auto-expand card was appended last, cutting `-Filter`/`-Recurse`. **Fixed in v1.2**
+  (word-boundary name/alias ranking, card-first expansion, non-common parameters first; installer
+  ships the corpus next to `psw.exe`). Kept here as the loop's first closed example.
+- **Per-turn search accounting** (VRAM/RAM trace): the model emits 3 searches per turn; the cap
+  counted calls, so round 1 spent the budget on unmatchable WMI-class patterns and round 2's
+  `Get-CimInstance` was never executed. Candidate fixes: count a turn as one search, coalesce
+  parallel calls, or raise the cap — measured, not guessed.
+- **Corpus knowledge**: RAM/GPU/CIM-class recipes (free RAM via `Win32_OperatingSystem`;
+  GPU info via `Win32_VideoController`; free VRAM honestly encoded — perf counters or vendor
+  tools, `AdapterRAM` is total-only and uint32-wrapped). Class-name hints on `Get-CimInstance`.
+- **Validator**: single-value-parameter arity check (`-ExpandProperty a, b`); policy for
+  WindowsCompatibility proxy functions (accept/flag/steer to the PS7 cmdlet).
+- **Rendering**: limit message when all searches returned no matches (vocabulary hint instead of
+  "compose from what you have"); no-match guidance (the corpus indexes cmdlets, not WMI classes).
+- **Task coverage**: the submitted command silently dropped the VRAM half of the request —
+  investigate a coverage check or prompt rule as a later iteration.
+
+## Phase 3 — Model selection & measurements (the decision point; entry gated on Phase 2.5 convergence)
 
 The dev candidate throughout Phases 1–2 is **4B PTQ1_0** (D10, revised): it is the CPU-first v1 format, and
 PQ2_0-MTP is carried as the second arm for the GPU and desktop paths. This phase decides whether one of
 them (or another ready model) ships, or whether Phase 4 (training) is needed at all.
+**Entry condition (D15)**: the Phase 2.5 convergence gate is met — model comparison runs on the
+converged harness, so a ready model is never judged through fixable harness failures.
 
 ### 3.1 Baselines and format choice (no training)
 
@@ -520,7 +606,7 @@ them (or another ready model) ships, or whether Phase 4 (training) is needed at 
   evaluate that only if the plain arms show a clear split). Thinking tokens are 50–70 % of today's
   wait (REPORT §9.1) — this is the strongest latency lever, independent of model choice.
 - **Search policy**: grounded-mandatory vs encouraged (§1.3).
-- Record in `util/results/` with machine id, mode, sampler settings and seed; report first-shot and
+- Record in `util/results/` with machine id, mode, **harness revision**, sampler settings and seed; report first-shot and
   post-repair separately, and the latency/repair cost of the harness vs bare.
 - Optional engine lever, only if the latency envelope demands it: batched PTQ1_0 GEMM (Vulkan
   `mul_mm`, CPU K-tiled multi-token path — REPORT §9.1/§11.2), worth ~0.3 s/request today but
