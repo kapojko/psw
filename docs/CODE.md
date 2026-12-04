@@ -50,7 +50,7 @@ psw/
 │       └── system.go         # System prompt and message building
 ├── docs/
 │   └── CODE.md               # This file
-├── util/                     # Local-inference rig + knowledge corpus (dev-time, not shipped in psw.exe)
+├── util/                     # Local-inference rig + knowledge corpus source (corpus JSONL installed next to psw.exe)
 │   ├── bench/                # Go bench runner (bare-mode latency/quality measurement)
 │   ├── results/              # Bench run outputs (jsonl)
 │   ├── validate.ps1          # Static command filter (parser + cmdlet/parameter existence), -Json verdict mode
@@ -119,8 +119,8 @@ Harness mode (PLAN §1.3/§1.4) - the tool-calling loop that produces a validate
 
 ### internal/tools
 Tool definitions + the searchable corpus (PLAN §1.3):
-- **tools.go**: `Definitions()` returns the two frozen tool schemas (`search`, `submit_command`); `LocateCorpusDir()` finds `util/corpus` (exe-dir then CWD).
-- **corpus.go**: `CorpusIndex` (commands + recipes + by-name map + `MachineLines`), `LoadCorpus(dir)` (reads the JSONL), `AttachMachineLines` / `LoadMachineStateLines` (the per-machine D13 cache lines), and `Search(pattern)` - case-insensitive regex grep over command names/descriptions/parameters/recipes/machine lines with single-cmdlet auto-expand and a shared 20-line (~300 token) cap.
+- **tools.go**: `Definitions()` returns the two frozen tool schemas (`search`, `submit_command`); `LocateCorpusDir()` finds `util/corpus` (exe-dir — the copy installed by `build_install.ps1` — then CWD for dev runs from the repo).
+- **corpus.go**: `CorpusIndex` (commands + recipes + by-name map + `MachineLines`), `LoadCorpus(dir)` (reads the JSONL), `AttachMachineLines` / `LoadMachineStateLines` (the per-machine D13 cache lines), and `Search(pattern)` - case-insensitive regex grep with ranked results under a shared 20-line (~300 token) cap: word-boundary name/alias matches outrank substring matches (short fragments like `ls`/`dir` otherwise flood the cap with boilerplate and unrelated names containing them); a pattern matching exactly one cmdlet (name or alias) auto-expands its card at the top (non-common parameters before common boilerplate, so `-Filter`/`-Recurse` survive the cap); then other name/alias headers, substring-name/description headers, recipes, parameter lines (matched commands first) and machine lines.
 - **index.go**: lookup + nearest-match helpers (`FindCommand`, `HasParam`, `ClosestCommands`, `ClosestParams`) and the Levenshtein distance used for "closest" suggestions.
 
 ### internal/engine
@@ -136,11 +136,14 @@ basenames listed in `models.psd1` (basenames + SHA256, so no hashes are hardcode
 requires at least one supported model (4b/9b PTQ1_0) and verifies the SHA256 of every model found,
 then builds `psw.exe` (`-trimpath -ldflags "-s -w"`), copies it to `C:\Programs\Util\psw.exe` and the
 vendored engine to `C:\Programs\Util\engine\win-x64-cpu` (psw's default engine location, so no
-`engine_dir` config is needed). With `-Copy` the found models are copied to
+`engine_dir` config is needed), and installs the runtime knowledge corpus (`util/corpus/cmdlets.jsonl`
++ `recipes.jsonl`) to `C:\Programs\Util\util\corpus` — the exe-dir location `LocateCorpusDir()`
+checks first, so the installed binary works from any CWD (without it the harness only works when
+run from the repo root and otherwise fails with `locate corpus`). With `-Copy` the found models are copied to
 `%LOCALAPPDATA%\psw\models` and `builtin.model_dir` is set there; without it the source `-ModelDir`
 is configured. The script updates `%APPDATA%\psw\config.json` (merge, always overwrites
-`builtin.enabled=true` + `builtin.model_dir`). `-Uninstall` removes `psw.exe`, the engine dir and
-the app-data models dir (after a best-effort `psw engine stop`); `%APPDATA%\psw` is untouched.
+`builtin.enabled=true` + `builtin.model_dir`). `-Uninstall` removes `psw.exe`, the engine dir, the
+installed corpus dir and the app-data models dir (after a best-effort `psw engine stop`); `%APPDATA%\psw` is untouched.
 - **lock.go**: `Lock` record (PID, port, model id/file, engine exe path, timestamps) persisted in the config dir; this is how psw recognizes "its own" engine across invocations without killing a user's foreign llama-server.
 - **process.go**: Windows process helpers — `tasklist` liveness, PowerShell `Get-Process` path lookup, `taskkill /F /T` terminate.
 

@@ -1,4 +1,4 @@
-# build_install.ps1 - build psw and install it (binary + engine + models).
+# build_install.ps1 - build psw and install it (binary + engine + corpus + models).
 #
 # Requires: Windows, PowerShell 7 (pwsh), Go in PATH. Run from a cloned repo.
 #
@@ -13,8 +13,9 @@
 #
 # Uninstall:
 #   pwsh build_install.ps1 -Uninstall
-#     Removes C:\Programs\Util\psw.exe, C:\Programs\Util\engine\ and
-#     %LOCALAPPDATA%\psw\models. User config (%APPDATA%\psw) is untouched.
+#     Removes C:\Programs\Util\psw.exe, C:\Programs\Util\engine\,
+#     C:\Programs\Util\util\corpus\ and %LOCALAPPDATA%\psw\models.
+#     User config (%APPDATA%\psw) is untouched.
 
 [CmdletBinding()]
 param(
@@ -30,6 +31,8 @@ $binDir     = 'C:\Programs\Util'
 $pswExe     = Join-Path $binDir 'psw.exe'
 $engineSrc  = Join-Path $scriptDir 'engine\win-x64-cpu'
 $engineDest = Join-Path $binDir 'engine\win-x64-cpu'
+$corpusSrc  = Join-Path $scriptDir 'util\corpus'
+$corpusDest = Join-Path $binDir 'util\corpus'
 $modelsDest = Join-Path $env:LOCALAPPDATA 'psw\models'
 $configPath = Join-Path $env:APPDATA 'psw\config.json'
 
@@ -54,8 +57,13 @@ if ($Uninstall) {
     $engineParent = Split-Path $engineDest -Parent
     $left = @(Get-ChildItem $engineParent -ErrorAction SilentlyContinue)
     if ($left.Count -eq 0) { Remove-Item $engineParent -Force -ErrorAction SilentlyContinue }
+    Remove-Item $corpusDest -Recurse -Force -ErrorAction SilentlyContinue
+    # Remove the now-empty util\ parent as well (C:\Programs\Util itself stays).
+    $corpusParent = Split-Path $corpusDest -Parent
+    $left = @(Get-ChildItem $corpusParent -ErrorAction SilentlyContinue)
+    if ($left.Count -eq 0) { Remove-Item $corpusParent -Force -ErrorAction SilentlyContinue }
     Remove-Item $modelsDest -Recurse -Force -ErrorAction SilentlyContinue
-    Write-Host "Uninstalled psw (binary, engine, models dir)."
+    Write-Host "Uninstalled psw (binary, engine, corpus, models dir)."
     Write-Host "User config left untouched: $configPath"
     exit 0
 }
@@ -115,6 +123,19 @@ Write-Host "Installed $pswExe"
 New-Item -ItemType Directory -Path $engineDest -Force | Out-Null
 Copy-Item (Join-Path $engineSrc '*') $engineDest -Force
 Write-Host "Installed engine to $engineDest"
+
+# -------------------------------------------------------------------- corpus
+# The harness searches the corpus at runtime; LocateCorpusDir looks in
+# <exe dir>\util\corpus first, so the installed binary works from any CWD.
+
+if (-not (Test-Path (Join-Path $corpusSrc 'cmdlets.jsonl'))) {
+    Fail "corpus not found: $corpusSrc (expected cmdlets.jsonl)"
+}
+New-Item -ItemType Directory -Path $corpusDest -Force | Out-Null
+Copy-Item (Join-Path $corpusSrc 'cmdlets.jsonl') $corpusDest -Force
+# recipes.jsonl is optional at runtime (LoadCorpus tolerates its absence).
+Copy-Item (Join-Path $corpusSrc 'recipes.jsonl') $corpusDest -Force -ErrorAction SilentlyContinue
+Write-Host "Installed corpus to $corpusDest"
 
 # -------------------------------------------------------------------- models
 

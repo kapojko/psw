@@ -25,7 +25,7 @@ func Definitions() []llm.ToolSpec {
 	return []llm.ToolSpec{
 		{
 			Name:        "search",
-			Description: "Regex search over the PowerShell knowledge base: command names, descriptions, parameters and recipes. Case-insensitive. Use | to match several cmdlets at once.",
+			Description: "Regex search over the PowerShell knowledge base: cmdlet names, aliases, descriptions, parameters and recipes. Case-insensitive. A pattern matching one cmdlet (name or alias) returns its parameter card; use | for several.",
 			Parameters: jschema{
 				Type: "object",
 				Properties: map[string]jprop{

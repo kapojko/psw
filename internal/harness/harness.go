@@ -17,7 +17,7 @@ const maxRounds = 8
 const baseSystemPrompt = `You are psw. Output: one PowerShell command.
 
 Tools:
-- search(pattern): regex grep over the PowerShell knowledge base (commands, parameters, recipes). Case-insensitive.
+- search(pattern): regex grep over the PowerShell knowledge base (cmdlet names, aliases, descriptions, parameters, recipes). Case-insensitive. Searching one cmdlet name or alias returns its full parameter card.
 - submit_command(command): deliver the command. The harness validates it. Problems -> fix and submit again. OK -> stop.
 
 Steps:

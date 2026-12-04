@@ -133,13 +133,26 @@ func loadRecipes(path string, idx *CorpusIndex) error {
 }
 
 // Search greps the corpus with a case-insensitive regex and returns plain-text
-// result lines (grep-style). A pattern matching exactly one command name
-// auto-expands with that command's parameter lines (collapsing "search index
-// -> read card" into one round-trip).
+// result lines (grep-style), ranked so the shared hit cap keeps the useful
+// hits: word-boundary name/alias matches outrank substring matches (short
+// fragments like "ls" or "dir" otherwise flood the cap with boilerplate and
+// unrelated names containing them — "Controls", "SddlString", "rmdir"). A
+// pattern matching exactly one command (by name or alias) auto-expands that
+// command's card at the TOP of the results — non-common parameters before
+// common boilerplate — so the defining parameters survive the cap (collapsing
+// "search index -> read card" into one round-trip).
+// Order: expanded card, name/alias headers, substring-name/description
+// headers, recipes, parameter lines (matched commands first), machine lines.
 func (c *CorpusIndex) Search(pattern string) string {
 	re, err := regexp.Compile("(?i)" + pattern)
 	if err != nil {
 		return "invalid pattern: " + err.Error()
+	}
+	// Word-boundary variant for name/alias ranking: "ls" must hit the alias
+	// token, not "sls" or "SddlString"; "dir" not "rmdir"/"chdir".
+	reName, err := regexp.Compile(`(?i)\b(?:` + pattern + `)\b`)
+	if err != nil {
+		reName = re
 	}
 
 	var lines []string
@@ -150,19 +163,53 @@ func (c *CorpusIndex) Search(pattern string) string {
 			lines = append(lines, s)
 		}
 	}
+	header := func(cmd Command) string {
+		return fmt.Sprintf("%s [%s] — %s", cmd.Name, cmd.Module, cmd.Description)
+	}
+	paramLine := func(cmd Command, p Param) string {
+		return fmt.Sprintf("%s -%s (%s): %s", cmd.Name, p.Name, p.Type, p.Description)
+	}
 
 	nameMatches := map[string]bool{}
 	for _, cmd := range c.Commands {
-		if re.MatchString(cmd.Name) {
+		if reName.MatchString(cmd.Name) {
 			nameMatches[cmd.Name] = true
+			continue
 		}
-		if re.MatchString(cmd.Name) || re.MatchString(cmd.Description) {
-			add(fmt.Sprintf("%s [%s] — %s", cmd.Name, cmd.Module, cmd.Description))
-		}
-		for _, p := range cmd.Params {
-			if re.MatchString(p.Name) || (p.Description != "" && re.MatchString(p.Description)) {
-				add(fmt.Sprintf("%s -%s (%s): %s", cmd.Name, p.Name, p.Type, p.Description))
+		for _, a := range cmd.Aliases {
+			if reName.MatchString(a) {
+				nameMatches[cmd.Name] = true
+				break
 			}
+		}
+	}
+
+	// Auto-expand: the pattern matched exactly one command (name or alias).
+	if len(nameMatches) == 1 {
+		for name := range nameMatches {
+			if cmd, ok := c.byName[name]; ok {
+				add(header(cmd))
+				for _, common := range []bool{false, true} {
+					for _, p := range cmd.Params {
+						if p.Common == common {
+							add(paramLine(cmd, p))
+						}
+					}
+				}
+			}
+		}
+	}
+
+	// Header lines: word-boundary name/alias matches first, then substring
+	// name matches and description-only matches.
+	for _, cmd := range c.Commands {
+		if nameMatches[cmd.Name] {
+			add(header(cmd))
+		}
+	}
+	for _, cmd := range c.Commands {
+		if !nameMatches[cmd.Name] && (re.MatchString(cmd.Name) || re.MatchString(cmd.Description)) {
+			add(header(cmd))
 		}
 	}
 	for _, r := range c.Recipes {
@@ -171,20 +218,22 @@ func (c *CorpusIndex) Search(pattern string) string {
 			add("    " + r.Command)
 		}
 	}
+	// Parameter lines: matched commands first, then the rest.
+	for _, matched := range []bool{true, false} {
+		for _, cmd := range c.Commands {
+			if nameMatches[cmd.Name] != matched {
+				continue
+			}
+			for _, p := range cmd.Params {
+				if re.MatchString(p.Name) || (p.Description != "" && re.MatchString(p.Description)) {
+					add(paramLine(cmd, p))
+				}
+			}
+		}
+	}
 	for _, l := range c.MachineLines {
 		if re.MatchString(l) {
 			add(l)
-		}
-	}
-
-	// Auto-expand: the pattern matched exactly one command name.
-	if len(nameMatches) == 1 {
-		for name := range nameMatches {
-			if cmd, ok := c.byName[name]; ok {
-				for _, p := range cmd.Params {
-					add(fmt.Sprintf("%s -%s (%s): %s", cmd.Name, p.Name, p.Type, p.Description))
-				}
-			}
 		}
 	}
 

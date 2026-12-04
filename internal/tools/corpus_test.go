@@ -64,6 +64,61 @@ func TestSearchNoMatch(t *testing.T) {
 	}
 }
 
+func TestSearchAliasAutoExpand(t *testing.T) {
+	idx, _ := LoadCorpus(testCorpusDir)
+	// Aliases must resolve to the cmdlet card, ranked first.
+	for _, p := range []string{"ls", "dir", "gci"} {
+		out := idx.Search(p)
+		first := strings.SplitN(out, "\n", 2)[0]
+		if !strings.HasPrefix(first, "Get-ChildItem [") {
+			t.Errorf("search %q: expected Get-ChildItem card first, got %q", p, first)
+		}
+	}
+}
+
+func TestSearchShortFragmentsRankNameFirst(t *testing.T) {
+	idx, _ := LoadCorpus(testCorpusDir)
+	// Regression: "ls"/"dir" substring-match boilerplate ("Controls", "false",
+	// "directory") on alphabetically-early cmdlets; the name/alias hit must
+	// still lead the results instead of being buried past the 20-line cap.
+	out := idx.Search("Get-ChildItem|ls|findstr|dir")
+	first := strings.SplitN(out, "\n", 2)[0]
+	if !strings.HasPrefix(first, "Get-ChildItem [") {
+		t.Errorf("expected Get-ChildItem card first, got %q", first)
+	}
+	for _, want := range []string{"Get-ChildItem -Filter", "Get-ChildItem -Recurse", "Get-ChildItem -File"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("expected %q within the hit cap, got: %q", want, out)
+		}
+	}
+}
+
+func TestSearchSingleNameCardWithinCap(t *testing.T) {
+	idx, _ := LoadCorpus(testCorpusDir)
+	// The auto-expanded card leads the results and lists non-common
+	// parameters first, so the defining ones survive the 20-line cap even
+	// when cross-references and recipes also match.
+	out := idx.Search("Get-ChildItem")
+	first := strings.SplitN(out, "\n", 2)[0]
+	if !strings.HasPrefix(first, "Get-ChildItem [") {
+		t.Errorf("expected Get-ChildItem header first, got %q", first)
+	}
+	for _, want := range []string{"-Filter", "-Recurse", "-File"} {
+		if !strings.Contains(out, "Get-ChildItem "+want) {
+			t.Errorf("expected Get-ChildItem %s within the hit cap, got: %q", want, out)
+		}
+	}
+}
+
+func TestSearchMultipleNamesHeadersFirst(t *testing.T) {
+	idx, _ := LoadCorpus(testCorpusDir)
+	out := idx.Search("Get-ChildItem|Get-Process")
+	lines := strings.Split(out, "\n")
+	if len(lines) < 2 || !strings.HasPrefix(lines[0], "Get-ChildItem [") || !strings.HasPrefix(lines[1], "Get-Process [") {
+		t.Errorf("expected both name-match headers first, got: %q", out)
+	}
+}
+
 func TestSearchMachineLines(t *testing.T) {
 	idx, _ := LoadCorpus(testCorpusDir)
 	idx.AttachMachineLines([]string{
