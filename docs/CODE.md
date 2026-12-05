@@ -76,7 +76,7 @@ Entry point. Imports and executes the CLI package.
 
 ### internal/cli
 Handles all user interaction:
-- **flags.go**: Defines CLI flags (--setup, --copy, --model, --exec, --help, --verbose; plus cobra-provided --version from `cli.Version`)
+- **flags.go**: Defines CLI flags (--setup, --copy, --model, --exec, --help, --verbose; --device/-d and --list-devices for builtin-engine backend selection; plus cobra-provided --version from `cli.Version`)
 - **config.go**: Interactive setup wizard with 6 steps:
   0. Proxy setup (optional HTTP proxy for OpenRouter)
   1. OpenRouter API key setup
@@ -85,9 +85,9 @@ Handles all user interaction:
   4. Builtin setup (local offline engine): enable/disable, `model_dir`, model selection (`auto` / supported id / explicit `.gguf` path) with a filesystem scan of the model dir (warns but never blocks on missing models; advanced fields stay hand-editable in config.json)
   5. Default model selection (fetches available models; for the enabled builtin provider the locally present models are listed by filesystem scan without starting the engine)
 - **clipboard.go**: Copy command to Windows clipboard using PowerShell
-- **engine.go**: `psw engine <start|stop|status|run>` subcommands driving the builtin engine lifecycle. `run [--ttl]` is the request-refreshed idle-TTL watchdog (PLAN §1.2 E4): it starts or attaches to the engine, refreshes `last_active` (fresh session = fresh idle clock), then polls the lock once a second via `engine.Engine.Watch` and stops the engine (path-verified) once it has served no request for `--ttl` (default `builtin.ttl_seconds`). Ctrl+C stops the engine too.
+- **engine.go**: `psw engine <start|stop|status|run|list-devices>` subcommands driving the builtin engine lifecycle. `start`/`run` accept `-d/--device` (`cpu` = CPU engine build, any other name = Vulkan engine build; passed to `engine.New`). `list-devices` runs the Vulkan build's `llama-server.exe --list-devices` and prints it. `run [--ttl]` is the request-refreshed idle-TTL watchdog (PLAN §1.2 E4): it starts or attaches to the engine, refreshes `last_active` (fresh session = fresh idle clock), then polls the lock once a second via `engine.Engine.Watch` and stops the engine (path-verified) once it has served no request for `--ttl` (default `builtin.ttl_seconds`). Ctrl+C stops the engine too. `status` shows the recorded backend/device.
 - **progress.go**: `progress` renders long waits on **stderr only** (stdout stays pipeable): on a TTY a single line is rewritten in place once a second (`model thinking... 12s`), on non-TTY stderr a line is printed per phase change; `done in Ns` is printed when the wait was >= 2 s. Used around the harness run, the single-shot LLM call (all providers) and `engine start`/`run` model-load waits, plus the one-time "local engine is not running — starting it" notice in root.go.
-- **root.go**: Main command execution - parses args, loads config, creates LLM client, resolves the operation mode, and dispatches to the harness loop or the single-shot path. Hosts the `engine` subcommand and the clean-exit teardown (builtin + `kill_on_exit`).
+- **root.go**: Main command execution - parses args, loads config, creates LLM client, resolves the operation mode, and dispatches to the harness loop or the single-shot path. Hosts the `engine` subcommand and the clean-exit teardown (builtin + `kill_on_exit`). `--list-devices` short-circuits before config/provider handling; `-d/--device` is copied onto the in-memory `BuiltinConfig.Device` (`json:"-"`, never persisted) for this run only.
   - **Operation modes** (`--mode`, default `harness`): 
     - `harness` (default): the tool-calling search→compose→submit→repair loop (§1.3). Used when the client implements `llm.ToolCallingClient`; otherwise gracefully falls back to `command`.
     - `command`: the original single-shot XML `<command>/<explanation>` path.
@@ -125,7 +125,7 @@ Tool definitions + the searchable corpus (PLAN §1.3):
 
 ### internal/engine
 Lifecycle of the single builtin (in-repo) offline `llama-server.exe` (PLAN §1.2):
-- **engine.go**: `Engine` with `Ensure(ctx, model)` (attach to a healthy recorded engine, else stop/replace or spawn a new one and wait for readiness), `Stop()` (path-verified terminate), `Status()`, `MarkActive()`, and `Watch(ctx, ttl)` — the E4 watchdog loop (1 s lock poll; stops the engine on idle > ttl, exits when the engine is gone externally, `ctx.Err()` on cancel). Spawns the engine detached (it survives psw exit unless clean-exit stops it — the default, PLAN §1.2 E2) and records an `engine.lock.json`.
+- **engine.go**: `Engine` with `Ensure(ctx, model)` (attach to a healthy recorded engine, else stop/replace or spawn a new one and wait for readiness), `Stop()` (path-verified terminate), `Status()`, `MarkActive()`, and `Watch(ctx, ttl)` — the E4 watchdog loop (1 s lock poll; stops the engine on idle > ttl, exits when the engine is gone externally, `ctx.Err()` on cancel). Spawns the engine detached (it survives psw exit unless clean-exit stops it — the default, PLAN §1.2 E2) and records an `engine.lock.json`. Two engine builds exist: `ResolveBackend(device)` maps `cpu`/empty → the CPU build (`engine/win-x64-cpu`, `cfg.EngineDir` override) and any other device name → the Vulkan build (`engine/win-x64-vk`, `cfg.EngineDirVK` override); `EngineDirFor` resolves the directory. A Vulkan launch adds `--device <name> -ngl all` (fit only adjusts unset args, so `extra_args` `-ngl auto` is the small-VRAM escape hatch). `ListDevices(cfg)` runs the Vulkan build's `--list-devices` (the CPU build lists no offload devices). Backend switching reuses the existing path-mismatch logic in `Ensure`: a recorded engine from the other build is stopped (path-verified) before the new one spawns.
 - **discover.go**: Resolves a model selection (`auto`, a supported id like `ternary-bonsai-2-4b`, or a `.gguf` path) to an absolute GGUF path under `model_dir`. Supported dev models are the two PrismML Ternary-Bonsai PTQ1_0 CPU variants. `DefaultModelDir()` returns the per-user models dir used when `builtin.model_dir` is unset (`%LOCALAPPDATA%\psw\models` on Windows - the `build_install.ps1 -Copy` target); `DiscoverModel` falls back to it instead of erroring, and `auto` selection then picks the smallest model present (the 4b) without saving anything to the config.
 
 ## build_install.ps1 (Phase 5 dev installer)
@@ -135,19 +135,20 @@ Windows installer/uninstaller, modeled on the dscli one. From a cloned repo:
 basenames listed in `models.psd1` (basenames + SHA256, so no hashes are hardcoded in the script),
 requires at least one supported model (4b/9b PTQ1_0) and verifies the SHA256 of every model found,
 then builds `psw.exe` (`-trimpath -ldflags "-s -w"`), copies it to `C:\Programs\Util\psw.exe` and the
-vendored engine to `C:\Programs\Util\engine\win-x64-cpu` (psw's default engine location, so no
-`engine_dir` config is needed), and installs the runtime knowledge corpus (`util/corpus/cmdlets.jsonl`
+vendored engines to `C:\Programs\Util\engine\win-x64-cpu` and `C:\Programs\Util\engine\win-x64-vk`
+(psw's default engine locations, so no `engine_dir` config is needed; the Vulkan one is skipped with
+a warning when absent from the repo), and installs the runtime knowledge corpus (`util/corpus/cmdlets.jsonl`
 + `recipes.jsonl`) to `C:\Programs\Util\util\corpus` — the exe-dir location `LocateCorpusDir()`
 checks first, so the installed binary works from any CWD (without it the harness only works when
 run from the repo root and otherwise fails with `locate corpus`). With `-Copy` the found models are copied to
 `%LOCALAPPDATA%\psw\models` and `builtin.model_dir` is set there; without it the source `-ModelDir`
 is configured. The script updates `%APPDATA%\psw\config.json` (merge, always overwrites
-`builtin.enabled=true` + `builtin.model_dir`). `-Uninstall` removes `psw.exe`, the engine dir, the
+`builtin.enabled=true` + `builtin.model_dir`). `-Uninstall` removes `psw.exe`, both engine dirs, the
 installed corpus dir and the app-data models dir (after a best-effort `psw engine stop`); `%APPDATA%\psw` is untouched.
-- **lock.go**: `Lock` record (PID, port, model id/file, engine exe path, timestamps) persisted in the config dir; this is how psw recognizes "its own" engine across invocations without killing a user's foreign llama-server.
+- **lock.go**: `Lock` record (PID, port, model id/file, engine exe path, backend + device, timestamps) persisted in the config dir; this is how psw recognizes "its own" engine across invocations without killing a user's foreign llama-server, and shows which build a running engine belongs to.
 - **process.go**: Windows process helpers — `tasklist` liveness, PowerShell `Get-Process` path lookup, `taskkill /F /T` terminate.
 
-Engine launch args (PTQ1_0 CPU): `-m <gguf> --jinja -c 8192 -np 1 --port <port>` + the HF-card thinking-mode sampling (`--temp 1.0 --top-p 0.95 --top-k 20 --min-p 0 --presence-penalty 1.0 --repeat-penalty 1.0 --repeat-last-n 64`; explicit because `presence_penalty` has no GGUF metadata key) + `[-t <threads>]` + `extra_args` (last, so they can override). `-c 8192` gives thinking room (the cards warn 3,000+ thinking tokens are possible; context-shift is off). Flash-attention stays at the engine default `auto`: an on/off CPU benchmark on the 4B PTQ1_0 showed no difference (~62 tok/s prefill, ~21 tok/s decode both ways).
+Engine launch args (PTQ1_0 CPU): `-m <gguf> --jinja -c 8192 -np 1 --port <port>` + the HF-card thinking-mode sampling (`--temp 1.0 --top-p 0.95 --top-k 20 --min-p 0 --presence-penalty 1.0 --repeat-penalty 1.0 --repeat-last-n 64`; explicit because `presence_penalty` has no GGUF metadata key) + `[-t <threads>]` + `[--device <name> -ngl all]` (Vulkan backend only) + `extra_args` (last, so they can override). `-c 8192` gives thinking room (the cards warn 3,000+ thinking tokens are possible; context-shift is off). Flash-attention stays at the engine default `auto`: an on/off CPU benchmark on the 4B PTQ1_0 showed no difference (~62 tok/s prefill, ~21 tok/s decode both ways).
 
 ### internal/powershell
 PowerShell interaction utilities — syntax validation and command execution. All shell spawns go through `Shell()` (PLAN D14): `pwsh` (PowerShell 7) preferred — the PS7 parser accepts 5.1-style code but not vice versa (ternary, `??`, `&&`/`||` are PS7-only syntax) — with a warned fallback to Windows PowerShell 5.1 when `pwsh` is not in PATH:

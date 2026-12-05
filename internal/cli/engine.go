@@ -15,7 +15,9 @@ import (
 )
 
 // loadBuiltinEngine loads config and builds an Engine from the builtin provider.
-func loadBuiltinEngine(verbose bool) (*engine.Engine, *config.Config, error) {
+// device is the -d/--device selection (empty = config default = CPU); the
+// backend (CPU vs Vulkan engine build) is resolved from it.
+func loadBuiltinEngine(verbose bool, device string) (*engine.Engine, *config.Config, error) {
 	cfg, err := config.Load()
 	if err != nil {
 		return nil, nil, err
@@ -24,16 +26,30 @@ func loadBuiltinEngine(verbose bool) (*engine.Engine, *config.Config, error) {
 	if bc == nil || !bc.IsEnabled() {
 		return nil, nil, fmt.Errorf("builtin provider is not enabled. Set builtin.enabled=true and builtin.model_dir in config (or run 'psw -s' to configure it interactively)")
 	}
-	eng, err := engine.New(bc, verbose)
+	eng, err := engine.New(bc, verbose, device)
 	if err != nil {
 		return nil, nil, err
 	}
 	return eng, cfg, nil
 }
 
+// runListDevices prints the devices of the Vulkan engine build.
+func runListDevices() error {
+	cfg, err := config.Load()
+	if err != nil {
+		return fmt.Errorf("failed to load config: %w", err)
+	}
+	out, err := engine.ListDevices(cfg.Providers.Builtin)
+	if err != nil {
+		return err
+	}
+	fmt.Println(out)
+	return nil
+}
+
 func newEngineCommand() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "engine <start|stop|status|run>",
+		Use:   "engine <start|stop|status|run|list-devices>",
 		Short: "Manage the builtin offline llama.cpp engine",
 		Long: `Manage the builtin (in-repo) offline llama.cpp engine.
 
@@ -49,16 +65,29 @@ whether it is running, and 'stop' to unload it.`,
 	cmd.AddCommand(newEngineStopCommand())
 	cmd.AddCommand(newEngineStatusCommand())
 	cmd.AddCommand(newEngineRunCommand())
+	cmd.AddCommand(newEngineListDevicesCommand())
 	return cmd
 }
 
+// deviceFlag registers -d/--device on an engine subcommand.
+func deviceFlag(cmd *cobra.Command) {
+	cmd.Flags().StringP("device", "d", "", "Inference device: 'cpu' (default, CPU engine build) or a Vulkan device name (GPU/iGPU, see 'psw engine list-devices')")
+}
+
+// deviceValue reads the -d/--device flag value from a command (empty = default).
+func deviceValue(cmd *cobra.Command) string {
+	v, _ := cmd.Flags().GetString("device")
+	return v
+}
+
 func newEngineStartCommand() *cobra.Command {
-	return &cobra.Command{
+	cmd := &cobra.Command{
 		Use:   "start [model]",
 		Short: "Start (or attach to) the builtin engine",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
-			eng, cfg, err := loadBuiltinEngine(false)
+			device := deviceValue(c)
+			eng, cfg, err := loadBuiltinEngine(false, device)
 			if err != nil {
 				return err
 			}
@@ -79,10 +108,12 @@ func newEngineStartCommand() *cobra.Command {
 			} else {
 				fmt.Printf("builtin engine already running: %s\n", e.BaseURL)
 			}
-			fmt.Printf("  model: %s\n  pid:   %d\n  port:  %d\n", e.ModelID, e.PID, e.Port)
+			fmt.Printf("  model: %s\n  pid:   %d\n  port:  %d\n  backend: %s (%s)\n", e.ModelID, e.PID, e.Port, engine.ResolveBackend(device), engine.NormalizeDevice(device))
 			return nil
 		},
 	}
+	deviceFlag(cmd)
+	return cmd
 }
 
 func newEngineStopCommand() *cobra.Command {
@@ -91,7 +122,7 @@ func newEngineStopCommand() *cobra.Command {
 		Short: "Stop the builtin engine",
 		Args:  cobra.NoArgs,
 		RunE: func(c *cobra.Command, args []string) error {
-			eng, _, err := loadBuiltinEngine(false)
+			eng, _, err := loadBuiltinEngine(false, "")
 			if err != nil {
 				return err
 			}
@@ -114,7 +145,7 @@ func newEngineStatusCommand() *cobra.Command {
 		Short: "Show the builtin engine status",
 		Args:  cobra.NoArgs,
 		RunE: func(c *cobra.Command, args []string) error {
-			eng, _, err := loadBuiltinEngine(false)
+			eng, _, err := loadBuiltinEngine(false, "")
 			if err != nil {
 				return err
 			}
@@ -127,6 +158,9 @@ func newEngineStatusCommand() *cobra.Command {
 				return nil
 			}
 			fmt.Println("builtin engine: running")
+			if st.Backend != "" {
+				fmt.Printf("  backend:     %s (%s)\n", st.Backend, st.Device)
+			}
 			fmt.Printf("  model:       %s\n", st.ModelID)
 			fmt.Printf("  model file:  %s\n", st.ModelFile)
 			fmt.Printf("  pid:         %d\n", st.PID)
@@ -152,7 +186,8 @@ exits. With --ttl omitted, builtin.ttl_seconds from the config is used.
 Ctrl+C stops the engine and exits.`,
 		Args: cobra.NoArgs,
 		RunE: func(c *cobra.Command, args []string) error {
-			eng, cfg, err := loadBuiltinEngine(false)
+			device := deviceValue(c)
+			eng, cfg, err := loadBuiltinEngine(false, device)
 			if err != nil {
 				return err
 			}
@@ -203,5 +238,21 @@ Ctrl+C stops the engine and exits.`,
 		},
 	}
 	cmd.Flags().DurationVar(&ttl, "ttl", 0, "idle time before the watchdog stops the engine (e.g. 30m; default: builtin.ttl_seconds from config)")
+	deviceFlag(cmd)
 	return cmd
+}
+
+func newEngineListDevicesCommand() *cobra.Command {
+	return &cobra.Command{
+		Use:   "list-devices",
+		Short: "List devices available to the Vulkan engine build",
+		Long: `Print the offload devices (GPU/iGPU) seen by the bundled Vulkan engine
+build (engine/win-x64-vk) and exit. The CPU engine build has no offload
+devices. Use a device name with 'psw engine start -d <name>' or the global
+'-d <name>' flag to launch the Vulkan backend.`,
+		Args: cobra.NoArgs,
+		RunE: func(c *cobra.Command, args []string) error {
+			return runListDevices()
+		},
+	}
 }

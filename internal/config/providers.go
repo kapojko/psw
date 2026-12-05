@@ -93,9 +93,17 @@ type BuiltinConfig struct {
 	Threads int `json:"threads,omitempty"`
 	// ExtraArgs are appended verbatim to the llama-server command line.
 	ExtraArgs []string `json:"extra_args,omitempty"`
-	// EngineDir overrides the engine binary directory. Default is
+	// EngineDir overrides the CPU engine binary directory. Default is
 	// <psw.exe dir>/engine/win-x64-cpu.
 	EngineDir string `json:"engine_dir,omitempty"`
+	// EngineDirVK overrides the Vulkan engine binary directory. Default is
+	// <psw.exe dir>/engine/win-x64-vk.
+	EngineDirVK string `json:"engine_dir_vulkan,omitempty"`
+	// Device selects the inference backend for this run only. It is set
+	// from the -d/--device CLI flag and is never persisted (json:"-").
+	// Empty or "cpu" launches the CPU engine; any other device name
+	// launches the Vulkan engine with --device <name> -ngl all.
+	Device string `json:"-"`
 }
 
 const (

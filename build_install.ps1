@@ -30,7 +30,9 @@ $scriptDir  = Split-Path -Parent $MyInvocation.MyCommand.Path
 $binDir     = 'C:\Programs\Util'
 $pswExe     = Join-Path $binDir 'psw.exe'
 $engineSrc  = Join-Path $scriptDir 'engine\win-x64-cpu'
+$engineSrcVK = Join-Path $scriptDir 'engine\win-x64-vk'
 $engineDest = Join-Path $binDir 'engine\win-x64-cpu'
+$engineDestVK = Join-Path $binDir 'engine\win-x64-vk'
 $corpusSrc  = Join-Path $scriptDir 'util\corpus'
 $corpusDest = Join-Path $binDir 'util\corpus'
 $modelsDest = Join-Path $env:LOCALAPPDATA 'psw\models'
@@ -52,6 +54,7 @@ if ($Uninstall) {
     }
     Remove-Item $pswExe -Force -ErrorAction SilentlyContinue
     Remove-Item $engineDest -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item $engineDestVK -Recurse -Force -ErrorAction SilentlyContinue
     # Remove the now-empty engine\ parent as well (C:\Programs\Util itself stays:
     # other tools live there).
     $engineParent = Split-Path $engineDest -Parent
@@ -123,6 +126,15 @@ Write-Host "Installed $pswExe"
 New-Item -ItemType Directory -Path $engineDest -Force | Out-Null
 Copy-Item (Join-Path $engineSrc '*') $engineDest -Force
 Write-Host "Installed engine to $engineDest"
+
+if (Test-Path $engineSrcVK) {
+    New-Item -ItemType Directory -Path $engineDestVK -Force | Out-Null
+    Copy-Item (Join-Path $engineSrcVK '*') $engineDestVK -Force
+    Write-Host "Installed Vulkan engine to $engineDestVK"
+}
+else {
+    Write-Host "Warning: Vulkan engine not found at $engineSrcVK (skipped; GPU device selection will not work)"
+}
 
 # -------------------------------------------------------------------- corpus
 # The harness searches the corpus at runtime; LocateCorpusDir looks in

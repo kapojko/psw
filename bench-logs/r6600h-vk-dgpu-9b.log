@@ -1,0 +1,11 @@
+[2026-12-05 12:01:53] arm=dgpu-9b
+binary: D:\Github\llama-prism\build-engine-vk\bin\Release\llama-bench.exe
+argv:   -m D:\Models\prism-ml--Ternary-Bonsai-2-9B-gguf\Ternary-Bonsai-2-9B-PTQ1_0.gguf -t 12 -ngl 99 -dev Vulkan1 -p 512 -n 64 -r 3 -fa on -o mdggml_vulkan: Found 2 Vulkan devices:
+ggml_vulkan: 0 = AMD Radeon(TM) Graphics (AMD proprietary driver) | uma: 1 | rebar: 1 | fp16: 1 | bf16: 0 | fp4: 0 | warp size: 32 | shared memory: 32768 | int dot: 1 | matrix cores: none
+ggml_vulkan: 1 = NVIDIA GeForce RTX 3050 Ti Laptop GPU (NVIDIA) | uma: 0 | rebar: 1 | fp16: 1 | bf16: 1 | fp4: 0 | warp size: 32 | shared memory: 49152 | int dot: 1 | matrix cores: NV_coopmat2v
+| model                          |       size |     params | backend    | ngl | threads |  fa | dev          |            test |                  t/s |
+| ------------------------------ | ---------: | ---------: | ---------- | --: | ------: | --: | ------------ | --------------: | -------------------: |
+| qwen35 9B PTQ1_0 - 1.75 bpw ternary (group 128) |   1.85 GiB |     8.95 B | Vulkan     |  99 |      12 |   1 | Vulkan1      |           pp512 |        785.48 ± 2.08 |
+| qwen35 9B PTQ1_0 - 1.75 bpw ternary (group 128) |   1.85 GiB |     8.95 B | Vulkan     |  99 |      12 |   1 | Vulkan1      |            tg64 |         42.51 ± 0.23 |
+
+build: 6e8cc2cea (12269)

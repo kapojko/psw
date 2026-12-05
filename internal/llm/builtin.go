@@ -33,7 +33,9 @@ type BuiltinClient struct {
 
 // NewBuiltinClient creates a client for the builtin local engine.
 func NewBuiltinClient(cfg *config.BuiltinConfig, verbose bool) (*BuiltinClient, error) {
-	eng, err := engine.New(cfg, verbose)
+	// cfg.Device is set from the -d/--device CLI flag (never persisted);
+	// empty resolves to the CPU backend.
+	eng, err := engine.New(cfg, verbose, cfg.Device)
 	if err != nil {
 		return nil, err
 	}
@@ -50,9 +52,9 @@ func NewBuiltinClient(cfg *config.BuiltinConfig, verbose bool) (*BuiltinClient, 
 // OpenAI-compatible responses that go-openai does not parse, so the builtin
 // client reads it from here.
 type snifferRT struct {
-	rt   http.RoundTripper
-	mu   sync.Mutex
-	buf  *bytes.Buffer
+	rt  http.RoundTripper
+	mu  sync.Mutex
+	buf *bytes.Buffer
 }
 
 // teeBody forwards reads to the original body (and to buf) while preserving

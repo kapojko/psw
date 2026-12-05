@@ -1,0 +1,8 @@
+[2026-12-05 11:58:13] arm=cpu-4b
+binary: D:\Github\llama-prism\build-engine-cpu\bin\Release\llama-bench.exe
+argv:   -m D:\Models\prism-ml--Ternary-Bonsai-2-4B-gguf\Ternary-Bonsai-2-4B-PTQ1_0.gguf -t 12 -ngl 0 -p 512 -n 64 -r 3 -fa on -o md| model                          |       size |     params | backend    | threads |  fa |            test |                  t/s |
+| ------------------------------ | ---------: | ---------: | ---------- | ------: | --: | --------------: | -------------------: |
+| qwen35 4B PTQ1_0 - 1.75 bpw ternary (group 128) | 895.04 MiB |     4.21 B | CPU        |      12 |   1 |           pp512 |         75.36 ± 0.93 |
+| qwen35 4B PTQ1_0 - 1.75 bpw ternary (group 128) | 895.04 MiB |     4.21 B | CPU        |      12 |   1 |            tg64 |         25.41 ± 3.20 |
+
+build: 6e8cc2cea (12269)

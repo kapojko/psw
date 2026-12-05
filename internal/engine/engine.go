@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -14,6 +15,12 @@ import (
 	"time"
 
 	"github.com/kapojko/psw/internal/config"
+)
+
+// Backend names of the two bundled engine builds.
+const (
+	BackendCPU    = "cpu"
+	BackendVulkan = "vulkan"
 )
 
 // Endpoint describes a running engine endpoint.
@@ -33,26 +40,65 @@ type EnsureResult struct {
 // Engine manages the lifecycle of a single builtin llama-server.
 type Engine struct {
 	cfg     *config.BuiltinConfig
+	backend string // BackendCPU or BackendVulkan
+	device  string // device selection as resolved ("cpu" for the CPU backend)
 	exePath string
 	exeDir  string
 	port    int
 	log     *log.Logger
 }
 
-// New creates an Engine from a builtin provider config. The engine binary is
-// located in cfg.EngineDir, or (when unset) in <psw.exe dir>/engine/win-x64-cpu.
-func New(cfg *config.BuiltinConfig, verbose bool) (*Engine, error) {
-	var base string
-	switch {
-	case cfg.EngineDir != "":
-		base = cfg.EngineDir
-	default:
-		if exe, err := os.Executable(); err == nil {
-			base = filepath.Join(filepath.Dir(exe), "engine", "win-x64-cpu")
-		} else {
-			base = filepath.Join("engine", "win-x64-cpu")
-		}
+// ResolveBackend maps a device selection to a backend name. "cpu"
+// (case-insensitive; empty means the default) selects the CPU build; every
+// other device name selects the Vulkan build.
+func ResolveBackend(device string) string {
+	d := strings.TrimSpace(device)
+	if d == "" || strings.EqualFold(d, "cpu") {
+		return BackendCPU
 	}
+	return BackendVulkan
+}
+
+// NormalizeDevice trims the device selection and applies the default ("cpu").
+func NormalizeDevice(device string) string {
+	if d := strings.TrimSpace(device); d != "" {
+		return d
+	}
+	return "cpu"
+}
+
+// EngineDirFor returns the engine build directory for a backend. The config
+// overrides (cfg.EngineDir for CPU, cfg.EngineDirVK for Vulkan) win when set;
+// otherwise the defaults are <psw.exe dir>/engine/win-x64-cpu and
+// <psw.exe dir>/engine/win-x64-vk.
+func EngineDirFor(cfg *config.BuiltinConfig, backend string) string {
+	var override, subdir string
+	if backend == BackendVulkan {
+		override = cfg.EngineDirVK
+		subdir = filepath.Join("engine", "win-x64-vk")
+	} else {
+		override = cfg.EngineDir
+		subdir = filepath.Join("engine", "win-x64-cpu")
+	}
+	if override != "" {
+		return override
+	}
+	if exe, err := os.Executable(); err == nil {
+		return filepath.Join(filepath.Dir(exe), subdir)
+	}
+	return subdir
+}
+
+// New creates an Engine from a builtin provider config for the given device
+// selection (see ResolveBackend/EngineDirFor). cfg.Device is used when device
+// is empty.
+func New(cfg *config.BuiltinConfig, verbose bool, device string) (*Engine, error) {
+	if device == "" {
+		device = cfg.Device
+	}
+	backend := ResolveBackend(device)
+	device = NormalizeDevice(device)
+	base := EngineDirFor(cfg, backend)
 	exePath, err := FindEngineExe(base)
 	if err != nil {
 		return nil, err
@@ -65,11 +111,40 @@ func New(cfg *config.BuiltinConfig, verbose bool) (*Engine, error) {
 	}
 	return &Engine{
 		cfg:     cfg,
+		backend: backend,
+		device:  device,
 		exePath: exePath,
 		exeDir:  filepath.Dir(exePath),
 		port:    cfg.GetPort(),
 		log:     l,
 	}, nil
+}
+
+// ListDevices runs `llama-server.exe --list-devices` on the Vulkan engine
+// build and returns its output. GPU and iGPU devices only appear in the
+// Vulkan build; the CPU build has no offload devices to list.
+func ListDevices(cfg *config.BuiltinConfig) (string, error) {
+	exePath, err := FindEngineExe(EngineDirFor(cfg, BackendVulkan))
+	if err != nil {
+		return "", err
+	}
+	cmd := exec.Command(exePath, "--list-devices")
+	cmd.Dir = filepath.Dir(exePath)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		msg := strings.TrimSpace(stderr.String())
+		if msg == "" {
+			msg = err.Error()
+		}
+		return "", fmt.Errorf("list devices (Vulkan engine): %s", msg)
+	}
+	out := strings.TrimSpace(stdout.String())
+	if out == "" {
+		return "", fmt.Errorf("Vulkan engine reported no devices")
+	}
+	return out, nil
 }
 
 // Ensure makes sure the requested model is running on the builtin engine and
@@ -138,7 +213,8 @@ func (e *Engine) start(modelID, modelPath string) (*EnsureResult, error) {
 	now := time.Now()
 	lock := &Lock{
 		PID: pid, Port: e.port, ModelID: modelID, ModelFile: modelPath,
-		EngineExe: e.exePath, StartedAt: now, LastActive: now,
+		EngineExe: e.exePath, Backend: e.backend, Device: e.device,
+		StartedAt: now, LastActive: now,
 	}
 	if err := writeLock(lock); err != nil {
 		_ = terminate(pid)
@@ -191,6 +267,8 @@ type StatusInfo struct {
 	ModelID    string
 	ModelFile  string
 	EngineExe  string
+	Backend    string // "cpu" or "vulkan" (empty in locks written by older psw)
+	Device     string
 	StartedAt  time.Time
 	LastActive time.Time
 	HealthOK   bool
@@ -213,6 +291,8 @@ func (e *Engine) Status() (*StatusInfo, error) {
 		ModelID:    lock.ModelID,
 		ModelFile:  lock.ModelFile,
 		EngineExe:  lock.EngineExe,
+		Backend:    lock.Backend,
+		Device:     lock.Device,
 		StartedAt:  lock.StartedAt,
 		LastActive: lock.LastActive,
 		HealthOK:   alive && healthOK(lock.Port),
@@ -294,6 +374,13 @@ func (e *Engine) buildArgs(modelPath string) []string {
 	}
 	if e.cfg.Threads > 0 {
 		args = append(args, "-t", strconv.Itoa(e.cfg.Threads))
+	}
+	if e.backend == BackendVulkan {
+		// Offload all layers to the selected Vulkan device. --fit (on by
+		// default) only adjusts *unset* arguments, so "all" means all; on a
+		// genuinely small-VRAM GPU override with builtin.extra_args
+		// ("-ngl", "auto") so fit can reduce the offload gracefully.
+		args = append(args, "--device", e.device, "-ngl", "all")
 	}
 	args = append(args, e.cfg.ExtraArgs...)
 	return args

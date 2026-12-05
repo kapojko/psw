@@ -17,7 +17,7 @@ are no numbers here that were superseded by a later run.
 |---|---|---|---|
 | CPU | 12th Gen Intel Core i7-12700H, 14C/20T (6 P-core + 8 E-core), **AVX2 + AVX-VNNI, no AVX-512** | Ryzen 9 5900X, 12C/24T (Zen 3, 2 CCD), **AVX2, no AVX-512, no VNNI** | Ryzen 5 6600H, 6C/12T (Zen 3+, Rembrandt), **AVX2, no AVX-512, no VNNI** |
 | RAM | 24 GB = **8 GB @4800 + 16 GB @5600** (both at 4800, flex mode: 16 GB dual-channel + 8 GB single) | matched DDR4 dual-channel | 32 GB = **2 x 16 GB DDR5-4800**, matched dual-channel |
-| GPU | Intel Arc A550M (Vulkan1): `rebar 1`, `int dot 1`, `matrix cores none` (Xe1/DG2, no DPAS); iGPU Iris Xe (Vulkan0, UMA) detected, unused | none used | Radeon 660M iGPU (unused, no Vulkan build on that machine) |
+| GPU | Intel Arc A550M (Vulkan1): `rebar 1`, `int dot 1`, `matrix cores none` (Xe1/DG2, no DPAS); iGPU Iris Xe (Vulkan0, UMA) detected, unused | none used | Radeon 660M iGPU + RTX 3050 Ti Laptop 4 GB dGPU (no Vulkan build when this report was written; both measured later in `REPORT_vulkan_backend.md`) |
 | OS | Windows 11 10.0.26300 | Windows 11 | Windows 11 10.0.26300 |
 | toolchain | MSVC 19.41.34120.0, Vulkan SDK 1.4.3570, CMake 3.28.1 | MSVC 19.44 | MSVC 19.37.32822.0, CMake 3.28.1 |
 | CPU threads | `-t 6` (P-cores only), pinned to one thread per P-core from 2026-12-01: `-C 0x555 --cpu-strict 1` | `-t 12` | `-t 12` (6 physical cores, SMT helps; `-t 6` costs 30 % prefill / 11 % decode) |
@@ -25,7 +25,8 @@ are no numbers here that were superseded by a later run.
 The dev laptop is the reference machine: it is the only one with a GPU, and the only one with
 both the stock and the patched CPU kernels measured back to back. The second laptop is the only machine
 with matched memory in both channels (2 x 16 GB DDR5-4800), so its within-machine CPU numbers are the
-most trustworthy; it is CPU-only, so it contributes nothing to §5 or §6.
+most trustworthy; at the time this report was written it was CPU-only (the 3050 Ti and a Vulkan build
+came later - see `REPORT_vulkan_backend.md`), so it contributes nothing to §5 or §6.
 
 ### 1.2 Binaries
 

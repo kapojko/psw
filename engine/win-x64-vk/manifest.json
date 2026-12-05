@@ -1,0 +1,82 @@
+{
+  "profile": "win-x64-vk",
+  "engine": {
+    "repo": "https://github.com/kapojko/llama.cpp",
+    "branch": "ptq1-cpu",
+    "commit": "6e8cc2cea",
+    "base": "PrismML-Eng/llama.cpp, branch prism, 43f31f400"
+  },
+  "backend": "Vulkan (ggml-vulkan, SPIR-V shaders embedded in ggml-vulkan.dll; vulkan-1.dll loader comes from the GPU driver and is not vendored)",
+  "build": {
+    "date": "2026-12-02",
+    "toolchain": "MSVC 19.37.32822.0, CMake, Visual Studio generator",
+    "target": "llama-server",
+    "cmake": "cmake -S . -B build-engine-vk -DGGML_NATIVE=OFF -DGGML_VULKAN=ON -DGGML_CUDA=OFF -DLLAMA_CURL=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF",
+    "version_string": "0.7.0-dev (build 12269, commit 6e8cc2cea)",
+    "notes": "Same fork commit as win-x64-cpu. psw launches this profile with '--device <name> -ngl all' for GPU/iGPU device selections; --fit stays at its default (on) but only adjusts unset arguments, so on genuinely small-VRAM dGPUs override with builtin.extra_args [\"-ngl\",\"auto\"]. GGML_PQ2_REPACK_AVX2 must never be set in this build (it regresses CPU decode)."
+  },
+  "runtime_env": {
+    "GGML_PTQ1_FAST": "leave unset (default 7 = PTQ1_0 fast path on)",
+    "GGML_PQ2_REPACK_AVX2": "never set in a Vulkan build (regresses CPU decode)",
+    "PQ2_SGEMM": "leave unset",
+    "GGML_OPENMP": "build-time only; this build needs vcomp140.dll, shipped here"
+  },
+  "files": {
+    "llama-server.exe": {
+      "sha256": "76b04b7c1dea7b94bc9e8ebf669aa7b8233c1e5a4780c84524f83dfef6984515",
+      "source": "engine build"
+    },
+    "llama-server-impl.dll": {
+      "sha256": "308a44dee370619d4653c54ffae1fbf6aaa29bad630432d30b701f9b6d9287d0",
+      "source": "engine build"
+    },
+    "llama-common.dll": {
+      "sha256": "1da42b3e0bc684d5f21298bf36d6c3e40ec56d9cf1568b5cc7508ef8ebb766ce",
+      "source": "engine build"
+    },
+    "llama.dll": {
+      "sha256": "c381d0e3744129a62e217c9b9bcfbd23c6375de14fe13ad1235af9d65a79ce0a",
+      "source": "engine build"
+    },
+    "ggml.dll": {
+      "sha256": "643c456b9e83a520a6b0389fe6caa32d00d53108852c30ec371b0ad05a3e5877",
+      "source": "engine build"
+    },
+    "ggml-base.dll": {
+      "sha256": "30b7eadfa53f6af3c213e23bdc14e4b83356b07e838c502c9c8deeaf7308bdd5",
+      "source": "engine build"
+    },
+    "ggml-cpu.dll": {
+      "sha256": "2cf71752cd26c64bc22fa58f8d5dd71f6a2917c1f501d921842e772d790ffde3",
+      "source": "engine build"
+    },
+    "ggml-vulkan.dll": {
+      "sha256": "080a46e47f0592569b64dba5c2b87a1fc6fe5d6b1d7e0f6fc744eb0678486282",
+      "source": "engine build"
+    },
+    "mtmd.dll": {
+      "sha256": "ca0707654be6efbbc1515e148792f2ff4bb38ff2f698f1c6cea8d0729218ed30",
+      "source": "engine build"
+    },
+    "msvcp140.dll": {
+      "sha256": "7c26614e1d733892c2deac7e245ce115504b1d80592dd0a01b08e3e5a55f89ca",
+      "source": "Microsoft VC++ redistributable",
+      "version": "14.51.36247.0"
+    },
+    "vcruntime140.dll": {
+      "sha256": "d1f4225df2cd877dbf130d5668a021dce3f94118455ff5ec952061c30afc9ce7",
+      "source": "Microsoft VC++ redistributable",
+      "version": "14.51.36247.0"
+    },
+    "vcruntime140_1.dll": {
+      "sha256": "a7146c08f89fe5b04541ab507cdb59ff7b44534d4ba3c668a426c6450a03434e",
+      "source": "Microsoft VC++ redistributable",
+      "version": "14.51.36247.0"
+    },
+    "vcomp140.dll": {
+      "sha256": "95d4ce4a6802d1e18b5e0e1722cc30ea72ca7e033f83828f05c0b7b993fe7cbf",
+      "source": "Microsoft VC++ redistributable (OpenMP runtime)",
+      "version": "14.51.36247.0"
+    }
+  }
+}

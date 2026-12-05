@@ -23,7 +23,7 @@ var (
 	descriptionColor    = color.New(color.FgWhite)     // dark grey
 	copiedColor         = color.New(color.FgHiBlue)    // medium grey
 	invalidCommandColor = color.New(color.FgRed)       // red for invalid syntax
-	traceColor            = color.New(color.FgHiBlack) // grey for verbose model traces
+	traceColor          = color.New(color.FgHiBlack)   // grey for verbose model traces
 )
 
 // NewRootCommand creates the root cobra command
@@ -54,6 +54,8 @@ Examples:
 	cmd.Flags().BoolVarP(&flags.Exec, "exec", "e", false, "Execute the command after syntax check")
 	cmd.Flags().BoolVarP(&flags.Verbose, "verbose", "v", false, "Verbose output: grey model trace (thinking, tool calls, rejects) + debug info")
 	cmd.Flags().StringVarP(&flags.Mode, "mode", "", "", "Operation mode: harness (default), command, or question")
+	cmd.Flags().StringVarP(&flags.Device, "device", "d", "", "Inference device for the builtin engine: 'cpu' (default) or a Vulkan device name (see --list-devices)")
+	cmd.Flags().BoolVar(&flags.ListDevices, "list-devices", false, "List devices available to the builtin engine (Vulkan build) and exit")
 
 	// Add --help flag for compatibility
 	cmd.Flags().BoolP("help", "h", false, "Help for psw")
@@ -68,6 +70,12 @@ func runRoot(cmd *cobra.Command, args []string) error {
 		return RunConfig()
 	}
 
+	// --list-devices: print the Vulkan engine's devices and exit (no builtin
+	// provider required; the engine binary just has to be present).
+	if flags.ListDevices {
+		return runListDevices()
+	}
+
 	// Validate mutually exclusive flags
 	if flags.Copy && flags.Exec {
 		return fmt.Errorf("cannot use --copy (-c) and --exec (-e) together")
@@ -77,6 +85,12 @@ func runRoot(cmd *cobra.Command, args []string) error {
 	cfg, err := config.Load()
 	if err != nil {
 		return fmt.Errorf("failed to load config: %w", err)
+	}
+
+	// -d/--device applies to the builtin provider for this run only; the
+	// field is json:"-" so it is never persisted.
+	if flags.Device != "" && cfg.Providers.Builtin != nil {
+		cfg.Providers.Builtin.Device = flags.Device
 	}
 
 	// Handle -c with empty prompt: copy last command

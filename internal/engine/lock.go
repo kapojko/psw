@@ -14,11 +14,16 @@ import (
 // §1.2 E3): before any stop, the recorded PID's executable path is verified
 // against EngineExe, so a foreign llama-server is never touched.
 type Lock struct {
-	PID        int       `json:"pid"`
-	Port       int       `json:"port"`
-	ModelID    string    `json:"model_id"`
-	ModelFile  string    `json:"model_file"`
-	EngineExe  string    `json:"engine_exe"`
+	PID       int    `json:"pid"`
+	Port      int    `json:"port"`
+	ModelID   string `json:"model_id"`
+	ModelFile string `json:"model_file"`
+	EngineExe string `json:"engine_exe"`
+	// Backend/Device record which engine build the lock belongs to
+	// ("cpu"/"vulkan" + the device selection). Empty in locks written by
+	// older psw versions.
+	Backend    string    `json:"backend,omitempty"`
+	Device     string    `json:"device,omitempty"`
 	StartedAt  time.Time `json:"started_at"`
 	LastActive time.Time `json:"last_active"`
 }

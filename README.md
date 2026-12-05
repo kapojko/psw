@@ -43,6 +43,8 @@ psw [flags] [prompt...]
 - `-q, --question` - General question mode (not PowerShell-specific)
 - `-m, --model string` - Override default model (format: `provider/model`)
 - `--mode string` - Operation mode: `harness` (default), `command`, or `question`
+- `-d, --device string` - Inference device for the builtin engine: `cpu` (default) or a Vulkan device name (see `--list-devices`)
+- `--list-devices` - List devices available to the builtin engine (Vulkan build) and exit
 - `-h, --help` - Show help
 
 ### Modes
@@ -147,10 +149,34 @@ Manual control:
 
 ```bash
 psw engine start [model]   # start (or attach) the engine
-psw engine status          # show whether it is running
+psw engine status          # show whether it is running (incl. backend)
 psw engine run [--ttl 30m] # start/attach + idle-TTL watchdog (stops the engine after --ttl without requests)
 psw engine stop            # stop it (only kills psw's own engine, verified by path)
+psw engine list-devices    # list Vulkan devices (GPU/iGPU) of the Vulkan engine build
 ```
+
+### Device selection (CPU vs Vulkan)
+
+The builtin engine has **two builds**: a CPU build (`engine/win-x64-cpu`, the default)
+and a Vulkan build (`engine/win-x64-vk`). For PTQ1_0 models the CPU build is faster on
+most machines; the Vulkan build offloads layers to a GPU/iGPU and wins on machines with a
+large unified (shared) memory pool. Select the device per invocation with `-d` (nothing
+is persisted; the default is `cpu`):
+
+```powershell
+psw engine list-devices                 # e.g. Vulkan0: AMD Radeon(TM) Graphics, Vulkan1: NVIDIA ...
+psw -d Vulkan0 -m builtin/ternary-bonsai-2-4b "list files"   # launches the Vulkan build on Vulkan0
+psw engine start -d cpu                 # back to the CPU build (replaces a running Vulkan engine)
+```
+
+- `-d cpu` (default) launches the **CPU** engine build.
+- Any other device name launches the **Vulkan** engine build with `--device <name> -ngl all`
+  (all layers on the device). `--fit` stays on but only adjusts *unset* arguments, so on a
+  genuinely small-VRAM dGPU `-ngl all` can run out of memory; override gracefully with
+  `"builtin": {"extra_args": ["-ngl", "auto"]}` in the config (appended last, it wins).
+- Switching devices replaces the running engine: the lock records the engine's backend and
+  executable, and `psw engine start`/queries stop a recorded engine whose build or model
+  differs before starting the new one (`psw engine status` shows the backend).
 
 `psw engine run` is the idle-unload helper: it starts (or attaches to) the engine and then watches
 the lock file — every successful psw request refreshes the engine's idle clock, and when no request
@@ -183,21 +209,31 @@ model's SHA256 does not match the manifest.
 
 ## Local engine (bundled llama.cpp)
 
-`engine/win-x64-cpu/` holds a pinned CPU build of [kapojko/llama.cpp](https://github.com/kapojko/llama.cpp)
-branch `ptq1-cpu` (base `PrismML-Eng/llama.cpp` branch `prism`, `43f31f400`). It carries the AVX2
-`PTQ1_0` ternary kernels and the opt-in AVX2 `PQ2_0` path. The binaries live in Git LFS:
+Two pinned builds of [kapojko/llama.cpp](https://github.com/kapojko/llama.cpp) branch `ptq1-cpu`
+(base `PrismML-Eng/llama.cpp` branch `prism`, `43f31f400`, same commit `6e8cc2cea`):
+
+- `engine/win-x64-cpu/` - CPU-only build carrying the AVX2 `PTQ1_0` ternary kernels and the opt-in
+  AVX2 `PQ2_0` path. The default; fastest for PTQ1_0 on most CPUs.
+- `engine/win-x64-vk/` - Vulkan build (`-DGGML_VULKAN=ON`, SPIR-V shaders embedded in
+  `ggml-vulkan.dll`; the `vulkan-1.dll` loader ships with the GPU driver). psw launches it with
+  `--device <name> -ngl all` for GPU/iGPU device selections (see *Device selection* above). The
+  Vulkan build needs a working Vulkan driver at runtime, and for PTQ1_0 models it can be slower
+  than the CPU build when the GPU's dedicated memory is small - hence the two builds.
+
+The binaries live in Git LFS:
 
 ```powershell
 git lfs install          # once per machine
 git clone https://github.com/kapojko/psw.git
-cd psw; git lfs pull     # fetches engine/*.exe and engine/*.dll (~15 MiB)
+cd psw; git lfs pull     # fetches engine/*.exe and engine/*.dll (~75 MiB)
 ```
 
-Provenance, exact build flags and per-file SHA256 are in `engine/win-x64-cpu/manifest.json`. The build
-needs an **AVX2 + FMA + F16C** CPU (Haswell 2013 / Excavator 2015 or newer); there is no baseline build
-without AVX2 yet. Model files (GGUF) are **not** in this repo. The engine links the VC++ runtime, so the
-directory carries `msvcp140.dll`, `vcruntime140.dll`, `vcruntime140_1.dll` and `vcomp140.dll`; do not delete
-them, and do not rebuild with `GGML_OPENMP=OFF` (see below).
+Provenance, exact build flags and per-file SHA256 are in each directory's `manifest.json`
+(`engine/win-x64-cpu/manifest.json`, `engine/win-x64-vk/manifest.json`). The CPU build needs an
+**AVX2 + FMA + F16C** CPU (Haswell 2013 / Excavator 2015 or newer); there is no baseline build
+without AVX2 yet. Model files (GGUF) are **not** in this repo. Both engines link the VC++ runtime,
+so each directory carries `msvcp140.dll`, `vcruntime140.dll`, `vcruntime140_1.dll` and
+`vcomp140.dll`; do not delete them, and do not rebuild with `GGML_OPENMP=OFF` (see below).
 
 `llama-server --version` prints the commit it was built from - compare it with `manifest.json` before
 trusting any measurement.
@@ -230,15 +266,26 @@ cmake -S . -B build-engine-cpu -DGGML_NATIVE=OFF -DGGML_VULKAN=OFF `
 cmake --build build-engine-cpu --target llama-server --config Release -j 14
 ```
 
-Copy from `build-engine-cpu/bin/Release` into `engine/win-x64-cpu/`: `llama-server.exe`,
-`llama-server-impl.dll`, `llama-common.dll`, `llama.dll`, `ggml.dll`, `ggml-base.dll`, `ggml-cpu.dll`,
-`mtmd.dll`. `mtmd.dll` is imported by `llama-server-impl.dll`; without it the exe exits with
-`0xC0000135` before printing anything. Then add the four VC++ runtime DLLs (`msvcp140.dll`,
-`vcruntime140.dll`, `vcruntime140_1.dll`, `vcomp140.dll`) so the directory is self-contained, refresh the
-hashes in `manifest.json`, and update `version_string`. Two flags are not optional for a redistributable
-binary: `GGML_NATIVE=OFF`, because with it ON MSVC picks `/arch:AVX2` or `/arch:AVX512` from the *build
-host*; and **OpenMP left on**, because `GGML_OPENMP=OFF` makes speculative decoding collapse (4B PQ2_0 +
-`draft-mtp` runs 2.8 t/s instead of ~23.7), which is why `vcomp140.dll` is vendored.
+Vulkan build (needs the Vulkan SDK to build, and a Vulkan driver at runtime):
+
+```powershell
+cmake -S . -B build-engine-vk -DGGML_NATIVE=OFF -DGGML_VULKAN=ON `
+      -DGGML_CUDA=OFF -DLLAMA_CURL=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF
+cmake --build build-engine-vk --target llama-server --config Release -j 14
+```
+
+Copy from `build-engine-cpu/bin/Release` into `engine/win-x64-cpu/`, and from
+`build-engine-vk/bin/Release` into `engine/win-x64-vk/` (the Vulkan set additionally carries
+`ggml-vulkan.dll`): `llama-server.exe`, `llama-server-impl.dll`, `llama-common.dll`, `llama.dll`,
+`ggml.dll`, `ggml-base.dll`, `ggml-cpu.dll`, `mtmd.dll`. `mtmd.dll` is imported by
+`llama-server-impl.dll`; without it the exe exits with `0xC0000135` before printing anything. Then
+add the four VC++ runtime DLLs (`msvcp140.dll`, `vcruntime140.dll`, `vcruntime140_1.dll`,
+`vcomp140.dll`) so each directory is self-contained, refresh the hashes in `manifest.json`, and
+update `version_string`. Two flags are not optional for a redistributable binary:
+`GGML_NATIVE=OFF`, because with it ON MSVC picks `/arch:AVX2` or `/arch:AVX512` from the *build
+host*; and **OpenMP left on**, because `GGML_OPENMP=OFF` makes speculative decoding collapse
+(4B PQ2_0 + `draft-mtp` runs 2.8 t/s instead of ~23.7), which is why `vcomp140.dll` is vendored.
+On the Vulkan build never set `GGML_PQ2_REPACK_AVX2` - there it regresses CPU decode.
 
 ## How It Works
 
