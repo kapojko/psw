@@ -1,0 +1,10 @@
+{"id":"dir-sizes","family":"size-sorting","task":"List the immediate subdirectories of the current directory with their total recursive size in bytes, largest first.","static_only":false}
+{"id":"human-size","family":"formatting","task":"List the files in the current directory with their size formatted human-readable (B/KB/MB/GB), largest first.","static_only":false}
+{"id":"big-files-recent","family":"date-math","task":"Find all files under the current directory larger than 100 MB that were modified within the last 7 days.","static_only":false}
+{"id":"top-mem","family":"process","task":"Show the top 5 processes by working set memory.","static_only":false}
+{"id":"port-owner","family":"port-process","task":"Find which process is listening on TCP port 445.","static_only":true}
+{"id":"archive-exclude","family":"archive","task":"Create a zip archive of the files in the current directory, excluding all *.log files.","static_only":false}
+{"id":"find-ext-date","family":"file-search","task":"Find all .txt files under the current directory that were modified before 2024-01-01.","static_only":false}
+{"id":"grep-replace","family":"content","task":"Replace every occurrence of the word foo with bar in all .txt files in the current directory.","static_only":false}
+{"id":"csv-group","family":"csv","task":"Import data.csv and show the count of rows per Category, largest group first.","static_only":false}
+{"id":"json-filter","family":"json","task":"Read config.json and list the names of the entries whose enabled flag is true.","static_only":false}

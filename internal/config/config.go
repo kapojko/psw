@@ -41,6 +41,7 @@ func Load() (*Config, error) {
 					OpenRouter:       &OpenRouterConfig{},
 					OpenAICompatible: &OpenAICompatibleConfig{},
 					StepFun:          &StepFunConfig{},
+					Builtin:          &BuiltinConfig{},
 				},
 			}, nil
 		}
@@ -61,6 +62,9 @@ func Load() (*Config, error) {
 	}
 	if cfg.Providers.StepFun == nil {
 		cfg.Providers.StepFun = &StepFunConfig{}
+	}
+	if cfg.Providers.Builtin == nil {
+		cfg.Providers.Builtin = &BuiltinConfig{}
 	}
 
 	return &cfg, nil

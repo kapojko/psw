@@ -1,0 +1,27 @@
+# Line-ending policy is repo-defined here, not left to a developer's core.autocrlf
+# (this machine runs with core.autocrlf=true, which is why a file written by a tool as LF
+# produced a "LF will be replaced by CRLF" warning on every `git add`).
+# The index always stores LF; the rules below fix what a checkout writes into the worktree.
+
+* text=auto
+
+# Go sources follow the toolchain (gofmt writes LF on every OS).
+*.go     text eol=lf
+go.mod   text eol=lf
+go.sum   text eol=lf
+
+# Windows PowerShell scripts: CRLF (Windows PowerShell 5.1, editors, PSScriptAnalyzer).
+*.ps1    text eol=crlf
+
+# Curated corpus data: util/corpus_update.ps1 writes these with [IO.File]::WriteAllLines,
+# i.e. CRLF, on every `update`, `author` and `validate` run. Pinning the worktree form keeps
+# checkouts, diffs and the script round-trip in agreement on any machine, whatever its
+# core.autocrlf says. The index still holds LF, so diffs stay line-based and reviewable.
+util/corpus/*.jsonl  text eol=crlf
+
+# Vendored engine binaries: Git LFS, never text-converted. Keep these last - the last
+# matching pattern wins.
+engine/win-x64-cpu/*.dll filter=lfs diff=lfs merge=lfs -text
+engine/win-x64-cpu/*.exe filter=lfs diff=lfs merge=lfs -text
+engine/win-x64-vk/*.dll filter=lfs diff=lfs merge=lfs -text
+engine/win-x64-vk/*.exe filter=lfs diff=lfs merge=lfs -text

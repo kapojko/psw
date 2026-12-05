@@ -1,0 +1,55 @@
+[2026-12-02 22:28:38] arm=9b-pq2-mtp-r2
+binary: D:\Github\llama-prism\build-ptq1\bin\Release\llama-cli.exe
+argv:   -m D:\Models\prism-ml--Ternary-Bonsai-2-9B-gguf\Ternary-Bonsai-2-9B-PQ2_0-MTP-Q8_0.gguf -p List three PowerShell cmdlets that return file sizes. -n 128 -st --temp 0 -t 12 -ngl 0 -fa on --no-warmup --spec-type draft-mtp --spec-draft-n-max 2
+env:    
+
+warning: no usable GPU found, --gpu-layers option will be ignored
+warning: one possible reason is that llama.cpp was compiled without GPU support
+warning: consult docs/build.md for compilation instructions
+
+
+Loading model... 
+
+▄▄ ▄▄
+██ ██
+██ ██  ▀▀█▄ ███▄███▄  ▀▀█▄    ▄████ ████▄ ████▄
+██ ██ ▄█▀██ ██ ██ ██ ▄█▀██    ██    ██ ██ ██ ██
+██ ██ ▀█▄██ ██ ██ ██ ▀█▄██ ██ ▀████ ████▀ ████▀
+                                    ██    ██
+                                    ▀▀    ▀▀
+
+build      : b12268-1afe22b9f
+model      : D:\Models\prism-ml--Ternary-Bonsai-2-9B-gguf\Ternary-Bonsai-2-9B-PQ2_0-MTP-Q8_0.gguf
+ftype      : PQ2_0 - 2.13 bpw (group 128)
+modalities : text
+
+available commands:
+  /exit or Ctrl+C     stop or exit
+  /regen              regenerate the last response
+  /clear              clear the chat history
+  /read <file>        add a text file
+  /glob <pattern>     add text files using globbing pattern
+
+
+
+> List three PowerShell cmdlets that return file sizes.
+
+[Start thinking]
+
+Thinking Process:
+
+1.  **Analyze the Request:**
+    *   Target: PowerShell cmdlets.
+    *   Function: Return file sizes.
+    *   Quantity: Three.
+
+2.  **Identify Potential Cmdlets:**
+    *   `Get-ChildItem` (or `dir`): Can get file size as a property.
+    *   `Get-Item`: Similar to `Get-ChildItem`, returns file system objects with size properties.
+    *   `Get-Content`: No, that's for content.
+    *   `Test-Path`: No,
+
+[ Prompt: 18.7 t/s | Generation: 13.5 t/s ]
+
+
+Exiting...

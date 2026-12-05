@@ -1,0 +1,599 @@
+
+## session stage1 2026-12-02 22:08:38
+version: 0.7.0-dev (build 12268, commit 1afe22b9f) built with MSVC 19.37.32822.0 for x64
+=== 4b-ptq1-fast0 ===
+[2026-12-02 22:08:38] arm=4b-ptq1-fast0
+binary: D:\Github\llama-prism\build-ptq1\bin\Release\llama-bench.exe
+argv:   -m D:\Models\prism-ml--Ternary-Bonsai-2-4B-gguf\Ternary-Bonsai-2-4B-PTQ1_0.gguf -t 12 -p 512 -n 64 -r 3 -ngl 0 -fa on -o md
+env:    GGML_PTQ1_FAST=0
+| model                          |       size |     params | backend    | threads |  fa |            test |                  t/s |
+| ------------------------------ | ---------: | ---------: | ---------- | ------: | --: | --------------: | -------------------: |
+| qwen35 4B PTQ1_0 - 1.75 bpw ternary (group 128) | 895.04 MiB |     4.21 B | CPU        |      12 |   1 |           pp512 |         26.43 ± 0.08 |
+| qwen35 4B PTQ1_0 - 1.75 bpw ternary (group 128) | 895.04 MiB |     4.21 B | CPU        |      12 |   1 |            tg64 |         15.84 ± 0.06 |
+
+build: 1afe22b9f (12268)
+
+=== 4b-ptq1-fast7 ===
+[2026-12-02 22:10:08] arm=4b-ptq1-fast7
+binary: D:\Github\llama-prism\build-ptq1\bin\Release\llama-bench.exe
+argv:   -m D:\Models\prism-ml--Ternary-Bonsai-2-4B-gguf\Ternary-Bonsai-2-4B-PTQ1_0.gguf -t 12 -p 512 -n 64 -r 3 -ngl 0 -fa on -o md
+env:    GGML_PTQ1_FAST=7
+| model                          |       size |     params | backend    | threads |  fa |            test |                  t/s |
+| ------------------------------ | ---------: | ---------: | ---------- | ------: | --: | --------------: | -------------------: |
+| qwen35 4B PTQ1_0 - 1.75 bpw ternary (group 128) | 895.04 MiB |     4.21 B | CPU        |      12 |   1 |           pp512 |         81.10 ± 0.10 |
+| qwen35 4B PTQ1_0 - 1.75 bpw ternary (group 128) | 895.04 MiB |     4.21 B | CPU        |      12 |   1 |            tg64 |         23.90 ± 0.11 |
+
+build: 1afe22b9f (12268)
+
+=== 4b-ptq1-fast7-t6 ===
+[2026-12-02 22:10:43] arm=4b-ptq1-fast7-t6
+binary: D:\Github\llama-prism\build-ptq1\bin\Release\llama-bench.exe
+argv:   -m D:\Models\prism-ml--Ternary-Bonsai-2-4B-gguf\Ternary-Bonsai-2-4B-PTQ1_0.gguf -t 6 -p 512 -n 64 -r 3 -ngl 0 -fa on -o md
+env:    GGML_PTQ1_FAST=7
+| model                          |       size |     params | backend    | threads |  fa |            test |                  t/s |
+| ------------------------------ | ---------: | ---------: | ---------- | ------: | --: | --------------: | -------------------: |
+| qwen35 4B PTQ1_0 - 1.75 bpw ternary (group 128) | 895.04 MiB |     4.21 B | CPU        |       6 |   1 |           pp512 |         62.19 ± 0.98 |
+| qwen35 4B PTQ1_0 - 1.75 bpw ternary (group 128) | 895.04 MiB |     4.21 B | CPU        |       6 |   1 |            tg64 |         21.50 ± 0.15 |
+
+build: 1afe22b9f (12268)
+
+=== 9b-ptq1-fast0 ===
+[2026-12-02 22:11:27] arm=9b-ptq1-fast0
+binary: D:\Github\llama-prism\build-ptq1\bin\Release\llama-bench.exe
+argv:   -m D:\Models\prism-ml--Ternary-Bonsai-2-9B-gguf\Ternary-Bonsai-2-9B-PTQ1_0.gguf -t 12 -p 512 -n 64 -r 3 -ngl 0 -fa on -o md
+env:    GGML_PTQ1_FAST=0
+| model                          |       size |     params | backend    | threads |  fa |            test |                  t/s |
+| ------------------------------ | ---------: | ---------: | ---------- | ------: | --: | --------------: | -------------------: |
+| qwen35 9B PTQ1_0 - 1.75 bpw ternary (group 128) |   1.85 GiB |     8.95 B | CPU        |      12 |   1 |           pp512 |         13.75 ± 0.17 |
+| qwen35 9B PTQ1_0 - 1.75 bpw ternary (group 128) |   1.85 GiB |     8.95 B | CPU        |      12 |   1 |            tg64 |          9.52 ± 0.19 |
+
+build: 1afe22b9f (12268)
+
+=== 9b-ptq1-fast7 ===
+[2026-12-02 22:14:17] arm=9b-ptq1-fast7
+binary: D:\Github\llama-prism\build-ptq1\bin\Release\llama-bench.exe
+argv:   -m D:\Models\prism-ml--Ternary-Bonsai-2-9B-gguf\Ternary-Bonsai-2-9B-PTQ1_0.gguf -t 12 -p 512 -n 64 -r 3 -ngl 0 -fa on -o md
+env:    GGML_PTQ1_FAST=7
+| model                          |       size |     params | backend    | threads |  fa |            test |                  t/s |
+| ------------------------------ | ---------: | ---------: | ---------- | ------: | --: | --------------: | -------------------: |
+| qwen35 9B PTQ1_0 - 1.75 bpw ternary (group 128) |   1.85 GiB |     8.95 B | CPU        |      12 |   1 |           pp512 |         43.35 ± 0.10 |
+| qwen35 9B PTQ1_0 - 1.75 bpw ternary (group 128) |   1.85 GiB |     8.95 B | CPU        |      12 |   1 |            tg64 |         15.03 ± 0.07 |
+
+build: 1afe22b9f (12268)
+
+
+## session stage2 2026-12-02 22:15:24
+=== 27b-ptq1-fast7 ===
+[2026-12-02 22:15:24] arm=27b-ptq1-fast7
+binary: D:\Github\llama-prism\build-ptq1\bin\Release\llama-bench.exe
+argv:   -m D:\Models\prism-ml--Ternary-Bonsai-2.5-27B-GGUF\Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf -p 512 -n 64 -r 3 -t 12 -ngl 0 -fa on -o md
+env:    GGML_PTQ1_FAST=7
+| model                          |       size |     params | backend    | threads |  fa |            test |                  t/s |
+| ------------------------------ | ---------: | ---------: | ---------- | ------: | --: | --------------: | -------------------: |
+| qwen35 27B PTQ1_0 - 1.75 bpw ternary (group 128) |   5.79 GiB |    27.32 B | CPU        |      12 |   1 |           pp512 |         12.48 ± 0.13 |
+| qwen35 27B PTQ1_0 - 1.75 bpw ternary (group 128) |   5.79 GiB |    27.32 B | CPU        |      12 |   1 |            tg64 |          4.99 ± 0.11 |
+
+build: 1afe22b9f (12268)
+
+=== 27b-ptq1-fast0-short ===
+[2026-12-02 22:18:55] arm=27b-ptq1-fast0-short
+binary: D:\Github\llama-prism\build-ptq1\bin\Release\llama-bench.exe
+argv:   -m D:\Models\prism-ml--Ternary-Bonsai-2.5-27B-GGUF\Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf -p 128 -n 32 -r 1 -t 12 -ngl 0 -fa on -o md
+env:    GGML_PTQ1_FAST=0
+| model                          |       size |     params | backend    | threads |  fa |            test |                  t/s |
+| ------------------------------ | ---------: | ---------: | ---------- | ------: | --: | --------------: | -------------------: |
+| qwen35 27B PTQ1_0 - 1.75 bpw ternary (group 128) |   5.79 GiB |    27.32 B | CPU        |      12 |   1 |           pp128 |          3.96 ± 0.00 |
+| qwen35 27B PTQ1_0 - 1.75 bpw ternary (group 128) |   5.79 GiB |    27.32 B | CPU        |      12 |   1 |            tg32 |          3.19 ± 0.00 |
+
+build: 1afe22b9f (12268)
+
+=== 27b-ptq1-fast7-short ===
+[2026-12-02 22:20:12] arm=27b-ptq1-fast7-short
+binary: D:\Github\llama-prism\build-ptq1\bin\Release\llama-bench.exe
+argv:   -m D:\Models\prism-ml--Ternary-Bonsai-2.5-27B-GGUF\Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf -p 128 -n 32 -r 1 -t 12 -ngl 0 -fa on -o md
+env:    GGML_PTQ1_FAST=7
+| model                          |       size |     params | backend    | threads |  fa |            test |                  t/s |
+| ------------------------------ | ---------: | ---------: | ---------- | ------: | --: | --------------: | -------------------: |
+| qwen35 27B PTQ1_0 - 1.75 bpw ternary (group 128) |   5.79 GiB |    27.32 B | CPU        |      12 |   1 |           pp128 |         13.36 ± 0.00 |
+| qwen35 27B PTQ1_0 - 1.75 bpw ternary (group 128) |   5.79 GiB |    27.32 B | CPU        |      12 |   1 |            tg32 |          5.08 ± 0.00 |
+
+build: 1afe22b9f (12268)
+
+
+## session stage3 2026-12-02 22:20:48
+=== 4b-pq2-stock ===
+[2026-12-02 22:20:48] arm=4b-pq2-stock
+binary: D:\Github\llama-prism\build-ptq1\bin\Release\llama-bench.exe
+argv:   -m D:\Models\prism-ml--Ternary-Bonsai-2-4B-gguf\Ternary-Bonsai-2-4B-PQ2_0-MTP-Q8_0.gguf -p 512 -n 64 -r 3 -t 12 -ngl 0 -fa on -o md
+env:    
+| model                          |       size |     params | backend    | threads |  fa |            test |                  t/s |
+| ------------------------------ | ---------: | ---------: | ---------- | ------: | --: | --------------: | -------------------: |
+| qwen35 4B PQ2_0 - 2.13 bpw (group 128) |   1.18 GiB |     4.33 B | CPU        |      12 |   1 |           pp512 |         35.47 ± 0.62 |
+| qwen35 4B PQ2_0 - 2.13 bpw (group 128) |   1.18 GiB |     4.33 B | CPU        |      12 |   1 |            tg64 |         19.84 ± 0.24 |
+
+build: 1afe22b9f (12268)
+
+=== 4b-pq2-repack ===
+[2026-12-02 22:21:57] arm=4b-pq2-repack
+binary: D:\Github\llama-prism\build-ptq1\bin\Release\llama-bench.exe
+argv:   -m D:\Models\prism-ml--Ternary-Bonsai-2-4B-gguf\Ternary-Bonsai-2-4B-PQ2_0-MTP-Q8_0.gguf -p 512 -n 64 -r 3 -t 12 -ngl 0 -fa on -o md
+env:    GGML_PQ2_REPACK_AVX2=1
+| model                          |       size |     params | backend    | threads |  fa |            test |                  t/s |
+| ------------------------------ | ---------: | ---------: | ---------- | ------: | --: | --------------: | -------------------: |
+| qwen35 4B PQ2_0 - 2.13 bpw (group 128) |   1.18 GiB |     4.33 B | CPU        |      12 |   1 |           pp512 |         50.10 ± 0.18 |
+| qwen35 4B PQ2_0 - 2.13 bpw (group 128) |   1.18 GiB |     4.33 B | CPU        |      12 |   1 |            tg64 |         26.49 ± 0.07 |
+
+build: 1afe22b9f (12268)
+
+=== 9b-pq2-stock ===
+[2026-12-02 22:22:46] arm=9b-pq2-stock
+binary: D:\Github\llama-prism\build-ptq1\bin\Release\llama-bench.exe
+argv:   -m D:\Models\prism-ml--Ternary-Bonsai-2-9B-gguf\Ternary-Bonsai-2-9B-PQ2_0-MTP-Q8_0.gguf -p 512 -n 64 -r 3 -t 12 -ngl 0 -fa on -o md
+env:    
+| model                          |       size |     params | backend    | threads |  fa |            test |                  t/s |
+| ------------------------------ | ---------: | ---------: | ---------- | ------: | --: | --------------: | -------------------: |
+| qwen35 9B PQ2_0 - 2.13 bpw (group 128) |   2.48 GiB |     9.20 B | CPU        |      12 |   1 |           pp512 |         15.46 ± 0.01 |
+| qwen35 9B PQ2_0 - 2.13 bpw (group 128) |   2.48 GiB |     9.20 B | CPU        |      12 |   1 |            tg64 |         13.07 ± 0.45 |
+
+build: 1afe22b9f (12268)
+
+=== 9b-pq2-repack ===
+[2026-12-02 22:25:15] arm=9b-pq2-repack
+binary: D:\Github\llama-prism\build-ptq1\bin\Release\llama-bench.exe
+argv:   -m D:\Models\prism-ml--Ternary-Bonsai-2-9B-gguf\Ternary-Bonsai-2-9B-PQ2_0-MTP-Q8_0.gguf -p 512 -n 64 -r 3 -t 12 -ngl 0 -fa on -o md
+env:    GGML_PQ2_REPACK_AVX2=1
+| model                          |       size |     params | backend    | threads |  fa |            test |                  t/s |
+| ------------------------------ | ---------: | ---------: | ---------- | ------: | --: | --------------: | -------------------: |
+| qwen35 9B PQ2_0 - 2.13 bpw (group 128) |   2.48 GiB |     9.20 B | CPU        |      12 |   1 |           pp512 |         20.68 ± 0.11 |
+| qwen35 9B PQ2_0 - 2.13 bpw (group 128) |   2.48 GiB |     9.20 B | CPU        |      12 |   1 |            tg64 |         15.88 ± 0.03 |
+
+build: 1afe22b9f (12268)
+
+
+## session stage4 (CPU MTP, llama-cli) 2026-12-02 22:27:12
+=== 4b-pq2-nospec-r1 ===
+[2026-12-02 22:27:12] arm=4b-pq2-nospec-r1
+binary: D:\Github\llama-prism\build-ptq1\bin\Release\llama-cli.exe
+argv:   -m D:\Models\prism-ml--Ternary-Bonsai-2-4B-gguf\Ternary-Bonsai-2-4B-PQ2_0-MTP-Q8_0.gguf -p List three PowerShell cmdlets that return file sizes. -n 128 -st --temp 0 -t 12 -ngl 0 -fa on --no-warmup
+env:    
+warning: no usable GPU found, --gpu-layers option will be ignored
+warning: one possible reason is that llama.cpp was compiled without GPU support
+warning: consult docs/build.md for compilation instructions
+
+
+Loading model... 
+
+▄▄ ▄▄
+██ ██
+██ ██  ▀▀█▄ ███▄███▄  ▀▀█▄    ▄████ ████▄ ████▄
+██ ██ ▄█▀██ ██ ██ ██ ▄█▀██    ██    ██ ██ ██ ██
+██ ██ ▀█▄██ ██ ██ ██ ▀█▄██ ██ ▀████ ████▀ ████▀
+                                    ██    ██
+                                    ▀▀    ▀▀
+
+build      : b12268-1afe22b9f
+model      : D:\Models\prism-ml--Ternary-Bonsai-2-4B-gguf\Ternary-Bonsai-2-4B-PQ2_0-MTP-Q8_0.gguf
+ftype      : PQ2_0 - 2.13 bpw (group 128)
+modalities : text
+
+available commands:
+  /exit or Ctrl+C     stop or exit
+  /regen              regenerate the last response
+  /clear              clear the chat history
+  /read <file>        add a text file
+  /glob <pattern>     add text files using globbing pattern
+
+
+
+> List three PowerShell cmdlets that return file sizes.
+
+[Start thinking]
+
+Thinking Process:
+
+1.  **Analyze the Request:**
+    *   Target: PowerShell cmdlets.
+    *   Function: Return file sizes.
+    *   Quantity: Three (3).
+
+2.  **Identify Potential Cmdlets:**
+    *   `Get-ChildItem` (alias `Get-Item`) - Can get file info, but doesn't explicitly return size as a primary output unless combined with `Select-Object`.
+    *   `Get-Item` - Similar to above.
+    *   `Get-File` - Not a standard cmdlet.
+    *
+
+[ Prompt: 41.2 t/s | Generation: 17.9 t/s ]
+
+
+Exiting...
+
+=== 4b-pq2-mtp-r1 ===
+[2026-12-02 22:27:23] arm=4b-pq2-mtp-r1
+binary: D:\Github\llama-prism\build-ptq1\bin\Release\llama-cli.exe
+argv:   -m D:\Models\prism-ml--Ternary-Bonsai-2-4B-gguf\Ternary-Bonsai-2-4B-PQ2_0-MTP-Q8_0.gguf -p List three PowerShell cmdlets that return file sizes. -n 128 -st --temp 0 -t 12 -ngl 0 -fa on --no-warmup --spec-type draft-mtp --spec-draft-n-max 2
+env:    
+warning: no usable GPU found, --gpu-layers option will be ignored
+warning: one possible reason is that llama.cpp was compiled without GPU support
+warning: consult docs/build.md for compilation instructions
+
+
+Loading model... 
+
+▄▄ ▄▄
+██ ██
+██ ██  ▀▀█▄ ███▄███▄  ▀▀█▄    ▄████ ████▄ ████▄
+██ ██ ▄█▀██ ██ ██ ██ ▄█▀██    ██    ██ ██ ██ ██
+██ ██ ▀█▄██ ██ ██ ██ ▀█▄██ ██ ▀████ ████▀ ████▀
+                                    ██    ██
+                                    ▀▀    ▀▀
+
+build      : b12268-1afe22b9f
+model      : D:\Models\prism-ml--Ternary-Bonsai-2-4B-gguf\Ternary-Bonsai-2-4B-PQ2_0-MTP-Q8_0.gguf
+ftype      : PQ2_0 - 2.13 bpw (group 128)
+modalities : text
+
+available commands:
+  /exit or Ctrl+C     stop or exit
+  /regen              regenerate the last response
+  /clear              clear the chat history
+  /read <file>        add a text file
+  /glob <pattern>     add text files using globbing pattern
+
+
+
+> List three PowerShell cmdlets that return file sizes.
+
+[Start thinking]
+
+Thinking Process:
+
+1.  **Analyze the Request:**
+    *   Target: PowerShell cmdlets.
+    *   Function: Return file sizes.
+    *   Quantity: Three (3).
+
+2.  **Identify Potential Cmdlets:**
+    *   `Get-ChildItem` (alias `Get-Item`) - Can get file info, but doesn't explicitly return size as a primary output unless combined with `Select-Object`.
+    *   `Get-File` - Not a standard cmdlet.
+    *   `Get-ItemProperty` - Can get properties, but not
+
+[ Prompt: 30.3 t/s | Generation: 20.7 t/s ]
+
+
+Exiting...
+
+=== 9b-pq2-nospec-r1 ===
+[2026-12-02 22:27:33] arm=9b-pq2-nospec-r1
+binary: D:\Github\llama-prism\build-ptq1\bin\Release\llama-cli.exe
+argv:   -m D:\Models\prism-ml--Ternary-Bonsai-2-9B-gguf\Ternary-Bonsai-2-9B-PQ2_0-MTP-Q8_0.gguf -p List three PowerShell cmdlets that return file sizes. -n 128 -st --temp 0 -t 12 -ngl 0 -fa on --no-warmup
+env:    
+warning: no usable GPU found, --gpu-layers option will be ignored
+warning: one possible reason is that llama.cpp was compiled without GPU support
+warning: consult docs/build.md for compilation instructions
+
+
+Loading model... 
+
+▄▄ ▄▄
+██ ██
+██ ██  ▀▀█▄ ███▄███▄  ▀▀█▄    ▄████ ████▄ ████▄
+██ ██ ▄█▀██ ██ ██ ██ ▄█▀██    ██    ██ ██ ██ ██
+██ ██ ▀█▄██ ██ ██ ██ ▀█▄██ ██ ▀████ ████▀ ████▀
+                                    ██    ██
+                                    ▀▀    ▀▀
+
+build      : b12268-1afe22b9f
+model      : D:\Models\prism-ml--Ternary-Bonsai-2-9B-gguf\Ternary-Bonsai-2-9B-PQ2_0-MTP-Q8_0.gguf
+ftype      : PQ2_0 - 2.13 bpw (group 128)
+modalities : text
+
+available commands:
+  /exit or Ctrl+C     stop or exit
+  /regen              regenerate the last response
+  /clear              clear the chat history
+  /read <file>        add a text file
+  /glob <pattern>     add text files using globbing pattern
+
+
+
+> List three PowerShell cmdlets that return file sizes.
+
+[Start thinking]
+
+Thinking Process:
+
+1.  **Analyze the Request:**
+    *   Target: PowerShell cmdlets.
+    *   Function: Return file sizes.
+    *   Quantity: Three.
+
+2.  **Identify Potential Cmdlets:**
+    *   `Get-ChildItem` (or `dir`): Can get file size as a property.
+    *   `Get-Item`: Similar to `Get-ChildItem`, returns file system objects with size properties.
+    *   `Get-Content`: No, that's for content.
+    *   `Test-Path`: No,
+
+[ Prompt: 24.3 t/s | Generation: 11.7 t/s ]
+
+
+Exiting...
+
+=== 9b-pq2-mtp-r1 ===
+[2026-12-02 22:27:48] arm=9b-pq2-mtp-r1
+binary: D:\Github\llama-prism\build-ptq1\bin\Release\llama-cli.exe
+argv:   -m D:\Models\prism-ml--Ternary-Bonsai-2-9B-gguf\Ternary-Bonsai-2-9B-PQ2_0-MTP-Q8_0.gguf -p List three PowerShell cmdlets that return file sizes. -n 128 -st --temp 0 -t 12 -ngl 0 -fa on --no-warmup --spec-type draft-mtp --spec-draft-n-max 2
+env:    
+warning: no usable GPU found, --gpu-layers option will be ignored
+warning: one possible reason is that llama.cpp was compiled without GPU support
+warning: consult docs/build.md for compilation instructions
+
+
+Loading model... 
+
+▄▄ ▄▄
+██ ██
+██ ██  ▀▀█▄ ███▄███▄  ▀▀█▄    ▄████ ████▄ ████▄
+██ ██ ▄█▀██ ██ ██ ██ ▄█▀██    ██    ██ ██ ██ ██
+██ ██ ▀█▄██ ██ ██ ██ ▀█▄██ ██ ▀████ ████▀ ████▀
+                                    ██    ██
+                                    ▀▀    ▀▀
+
+build      : b12268-1afe22b9f
+model      : D:\Models\prism-ml--Ternary-Bonsai-2-9B-gguf\Ternary-Bonsai-2-9B-PQ2_0-MTP-Q8_0.gguf
+ftype      : PQ2_0 - 2.13 bpw (group 128)
+modalities : text
+
+available commands:
+  /exit or Ctrl+C     stop or exit
+  /regen              regenerate the last response
+  /clear              clear the chat history
+  /read <file>        add a text file
+  /glob <pattern>     add text files using globbing pattern
+
+
+
+> List three PowerShell cmdlets that return file sizes.
+
+[Start thinking]
+
+Thinking Process:
+
+1.  **Analyze the Request:**
+    *   Target: PowerShell cmdlets.
+    *   Function: Return file sizes.
+    *   Quantity: Three.
+
+2.  **Identify Potential Cmdlets:**
+    *   `Get-ChildItem` (or `dir`): Can get file size as a property.
+    *   `Get-Item`: Similar to `Get-ChildItem`, returns file system objects with size properties.
+    *   `Get-Content`: No, that's for content.
+    *   `Test-Path`: No,
+
+[ Prompt: 18.2 t/s | Generation: 12.5 t/s ]
+
+
+Exiting...
+
+=== 4b-pq2-nospec-r2 ===
+[2026-12-02 22:28:03] arm=4b-pq2-nospec-r2
+binary: D:\Github\llama-prism\build-ptq1\bin\Release\llama-cli.exe
+argv:   -m D:\Models\prism-ml--Ternary-Bonsai-2-4B-gguf\Ternary-Bonsai-2-4B-PQ2_0-MTP-Q8_0.gguf -p List three PowerShell cmdlets that return file sizes. -n 128 -st --temp 0 -t 12 -ngl 0 -fa on --no-warmup
+env:    
+warning: no usable GPU found, --gpu-layers option will be ignored
+warning: one possible reason is that llama.cpp was compiled without GPU support
+warning: consult docs/build.md for compilation instructions
+
+
+Loading model... 
+
+▄▄ ▄▄
+██ ██
+██ ██  ▀▀█▄ ███▄███▄  ▀▀█▄    ▄████ ████▄ ████▄
+██ ██ ▄█▀██ ██ ██ ██ ▄█▀██    ██    ██ ██ ██ ██
+██ ██ ▀█▄██ ██ ██ ██ ▀█▄██ ██ ▀████ ████▀ ████▀
+                                    ██    ██
+                                    ▀▀    ▀▀
+
+build      : b12268-1afe22b9f
+model      : D:\Models\prism-ml--Ternary-Bonsai-2-4B-gguf\Ternary-Bonsai-2-4B-PQ2_0-MTP-Q8_0.gguf
+ftype      : PQ2_0 - 2.13 bpw (group 128)
+modalities : text
+
+available commands:
+  /exit or Ctrl+C     stop or exit
+  /regen              regenerate the last response
+  /clear              clear the chat history
+  /read <file>        add a text file
+  /glob <pattern>     add text files using globbing pattern
+
+
+
+> List three PowerShell cmdlets that return file sizes.
+
+[Start thinking]
+
+Thinking Process:
+
+1.  **Analyze the Request:**
+    *   Target: PowerShell cmdlets.
+    *   Function: Return file sizes.
+    *   Quantity: Three (3).
+
+2.  **Identify Potential Cmdlets:**
+    *   `Get-ChildItem` (alias `Get-Item`) - Can get file info, but doesn't explicitly return size as a primary output unless combined with `Select-Object`.
+    *   `Get-Item` - Similar to above.
+    *   `Get-File` - Not a standard cmdlet.
+    *
+
+[ Prompt: 41.9 t/s | Generation: 18.4 t/s ]
+
+
+Exiting...
+
+=== 4b-pq2-mtp-r2 ===
+[2026-12-02 22:28:14] arm=4b-pq2-mtp-r2
+binary: D:\Github\llama-prism\build-ptq1\bin\Release\llama-cli.exe
+argv:   -m D:\Models\prism-ml--Ternary-Bonsai-2-4B-gguf\Ternary-Bonsai-2-4B-PQ2_0-MTP-Q8_0.gguf -p List three PowerShell cmdlets that return file sizes. -n 128 -st --temp 0 -t 12 -ngl 0 -fa on --no-warmup --spec-type draft-mtp --spec-draft-n-max 2
+env:    
+warning: no usable GPU found, --gpu-layers option will be ignored
+warning: one possible reason is that llama.cpp was compiled without GPU support
+warning: consult docs/build.md for compilation instructions
+
+
+Loading model... 
+
+▄▄ ▄▄
+██ ██
+██ ██  ▀▀█▄ ███▄███▄  ▀▀█▄    ▄████ ████▄ ████▄
+██ ██ ▄█▀██ ██ ██ ██ ▄█▀██    ██    ██ ██ ██ ██
+██ ██ ▀█▄██ ██ ██ ██ ▀█▄██ ██ ▀████ ████▀ ████▀
+                                    ██    ██
+                                    ▀▀    ▀▀
+
+build      : b12268-1afe22b9f
+model      : D:\Models\prism-ml--Ternary-Bonsai-2-4B-gguf\Ternary-Bonsai-2-4B-PQ2_0-MTP-Q8_0.gguf
+ftype      : PQ2_0 - 2.13 bpw (group 128)
+modalities : text
+
+available commands:
+  /exit or Ctrl+C     stop or exit
+  /regen              regenerate the last response
+  /clear              clear the chat history
+  /read <file>        add a text file
+  /glob <pattern>     add text files using globbing pattern
+
+
+
+> List three PowerShell cmdlets that return file sizes.
+
+[Start thinking]
+
+Thinking Process:
+
+1.  **Analyze the Request:**
+    *   Target: PowerShell cmdlets.
+    *   Function: Return file sizes.
+    *   Quantity: Three (3).
+
+2.  **Identify Potential Cmdlets:**
+    *   `Get-ChildItem` (alias `Get-Item`) - Can get file info, but doesn't explicitly return size as a primary output unless combined with `Select-Object`.
+    *   `Get-File` - Not a standard cmdlet.
+    *   `Get-ItemProperty` - Can get properties, but not
+
+[ Prompt: 32.3 t/s | Generation: 22.1 t/s ]
+
+
+Exiting...
+
+=== 9b-pq2-nospec-r2 ===
+[2026-12-02 22:28:23] arm=9b-pq2-nospec-r2
+binary: D:\Github\llama-prism\build-ptq1\bin\Release\llama-cli.exe
+argv:   -m D:\Models\prism-ml--Ternary-Bonsai-2-9B-gguf\Ternary-Bonsai-2-9B-PQ2_0-MTP-Q8_0.gguf -p List three PowerShell cmdlets that return file sizes. -n 128 -st --temp 0 -t 12 -ngl 0 -fa on --no-warmup
+env:    
+warning: no usable GPU found, --gpu-layers option will be ignored
+warning: one possible reason is that llama.cpp was compiled without GPU support
+warning: consult docs/build.md for compilation instructions
+
+
+Loading model... 
+
+▄▄ ▄▄
+██ ██
+██ ██  ▀▀█▄ ███▄███▄  ▀▀█▄    ▄████ ████▄ ████▄
+██ ██ ▄█▀██ ██ ██ ██ ▄█▀██    ██    ██ ██ ██ ██
+██ ██ ▀█▄██ ██ ██ ██ ▀█▄██ ██ ▀████ ████▀ ████▀
+                                    ██    ██
+                                    ▀▀    ▀▀
+
+build      : b12268-1afe22b9f
+model      : D:\Models\prism-ml--Ternary-Bonsai-2-9B-gguf\Ternary-Bonsai-2-9B-PQ2_0-MTP-Q8_0.gguf
+ftype      : PQ2_0 - 2.13 bpw (group 128)
+modalities : text
+
+available commands:
+  /exit or Ctrl+C     stop or exit
+  /regen              regenerate the last response
+  /clear              clear the chat history
+  /read <file>        add a text file
+  /glob <pattern>     add text files using globbing pattern
+
+
+
+> List three PowerShell cmdlets that return file sizes.
+
+[Start thinking]
+
+Thinking Process:
+
+1.  **Analyze the Request:**
+    *   Target: PowerShell cmdlets.
+    *   Function: Return file sizes.
+    *   Quantity: Three.
+
+2.  **Identify Potential Cmdlets:**
+    *   `Get-ChildItem` (or `dir`): Can get file size as a property.
+    *   `Get-Item`: Similar to `Get-ChildItem`, returns file system objects with size properties.
+    *   `Get-Content`: No, that's for content.
+    *   `Test-Path`: No,
+
+[ Prompt: 24.0 t/s | Generation: 12.3 t/s ]
+
+
+Exiting...
+
+=== 9b-pq2-mtp-r2 ===
+[2026-12-02 22:28:38] arm=9b-pq2-mtp-r2
+binary: D:\Github\llama-prism\build-ptq1\bin\Release\llama-cli.exe
+argv:   -m D:\Models\prism-ml--Ternary-Bonsai-2-9B-gguf\Ternary-Bonsai-2-9B-PQ2_0-MTP-Q8_0.gguf -p List three PowerShell cmdlets that return file sizes. -n 128 -st --temp 0 -t 12 -ngl 0 -fa on --no-warmup --spec-type draft-mtp --spec-draft-n-max 2
+env:    
+warning: no usable GPU found, --gpu-layers option will be ignored
+warning: one possible reason is that llama.cpp was compiled without GPU support
+warning: consult docs/build.md for compilation instructions
+
+
+Loading model... 
+
+▄▄ ▄▄
+██ ██
+██ ██  ▀▀█▄ ███▄███▄  ▀▀█▄    ▄████ ████▄ ████▄
+██ ██ ▄█▀██ ██ ██ ██ ▄█▀██    ██    ██ ██ ██ ██
+██ ██ ▀█▄██ ██ ██ ██ ▀█▄██ ██ ▀████ ████▀ ████▀
+                                    ██    ██
+                                    ▀▀    ▀▀
+
+build      : b12268-1afe22b9f
+model      : D:\Models\prism-ml--Ternary-Bonsai-2-9B-gguf\Ternary-Bonsai-2-9B-PQ2_0-MTP-Q8_0.gguf
+ftype      : PQ2_0 - 2.13 bpw (group 128)
+modalities : text
+
+available commands:
+  /exit or Ctrl+C     stop or exit
+  /regen              regenerate the last response
+  /clear              clear the chat history
+  /read <file>        add a text file
+  /glob <pattern>     add text files using globbing pattern
+
+
+
+> List three PowerShell cmdlets that return file sizes.
+
+[Start thinking]
+
+Thinking Process:
+
+1.  **Analyze the Request:**
+    *   Target: PowerShell cmdlets.
+    *   Function: Return file sizes.
+    *   Quantity: Three.
+
+2.  **Identify Potential Cmdlets:**
+    *   `Get-ChildItem` (or `dir`): Can get file size as a property.
+    *   `Get-Item`: Similar to `Get-ChildItem`, returns file system objects with size properties.
+    *   `Get-Content`: No, that's for content.
+    *   `Test-Path`: No,
+
+[ Prompt: 18.7 t/s | Generation: 13.5 t/s ]
+
+
+Exiting...
+

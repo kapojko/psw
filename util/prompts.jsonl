@@ -1,0 +1,13 @@
+{"id":"ps-sort-subdirs","lang":"en","prompt":"sort subdirectories in the current dir with it's size in human readable format, sorted from the biggest ones"}
+{"id":"ps-big-files","lang":"en","prompt":"find files bigger than 100 MB modified in the last 7 days"}
+{"id":"ps-top-mem","lang":"en","prompt":"show top 5 processes by memory usage"}
+{"id":"ps-port-who","lang":"en","prompt":"which process is listening on port 8080"}
+{"id":"ps-kill-port","lang":"en","prompt":"kill the process listening on port 8080"}
+{"id":"ps-zip-exclude","lang":"en","prompt":"zip the folder src into src.zip but skip the .git folder"}
+{"id":"ps-replace-backup","lang":"en","prompt":"replace the word foo with bar in all .txt files recursively, keeping a backup"}
+{"id":"ps-disk-free","lang":"en","prompt":"show free space of all drives in GB"}
+{"id":"ps-svc-restart","lang":"en","prompt":"restart the print spooler service"}
+{"id":"ps-csv-json","lang":"en","prompt":"convert data.csv to json and save it as data.json"}
+{"id":"ps-env-path","lang":"en","prompt":"what is my PATH"}
+{"id":"ru-10-biggest","lang":"ru","prompt":"покажи 10 самых больших файлов в текущей папке"}
+{"id":"ru-delete-old","lang":"ru","prompt":"удали файлы старше 30 дней в папке temp"}

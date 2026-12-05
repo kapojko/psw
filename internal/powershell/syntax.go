@@ -18,7 +18,7 @@ if ($errors.Count -gt 0) {
 }
 `, psStringLiteral(command))
 
-	cmd := exec.Command("powershell", "-NoProfile", "-Command", psScript)
+	cmd := exec.Command(Shell(), "-NoProfile", "-Command", psScript)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		// PowerShell process error — treat as invalid syntax

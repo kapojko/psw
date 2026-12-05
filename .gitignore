@@ -1,5 +1,7 @@
 # Binaries
 *.exe
+!engine/win-x64-cpu/*.exe
+!engine/win-x64-vk/*.exe
 psw
 
 # IDE

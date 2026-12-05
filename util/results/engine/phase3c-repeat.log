@@ -1,0 +1,5 @@
+# spec A/B, 2 repeats per config, n-max=2 for MTP
+27B-PTQ1-mtp     spec=off 13,7 / 13,7    spec=mtp(nmax2) 21,6 / 21,5   
+Ornith-9B-Q4KM   spec=off 20,1 / 20,1    spec=mtp(nmax2) 27,4 / 31,0   
+4B-PQ2_0-MTP     spec=off 40,1 / 40,3    spec=mtp(nmax2) 72,7 / 72,6   
+9B-PQ2_0-MTP     spec=off 26,3 / 26,3    spec=mtp(nmax2) 44,8 / 48,3   

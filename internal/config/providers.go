@@ -1,6 +1,10 @@
 package config
 
-import "fmt"
+import (
+	"fmt"
+	"slices"
+	"strings"
+)
 
 // ProviderType represents a supported LLM provider
 type ProviderType string
@@ -9,6 +13,7 @@ const (
 	ProviderOpenRouter       ProviderType = "openrouter"
 	ProviderOpenAICompatible ProviderType = "openai-compatible"
 	ProviderStepFun          ProviderType = "stepfun"
+	ProviderBuiltin          ProviderType = "builtin"
 )
 
 // ProviderConfig is the interface all provider configs must implement
@@ -66,6 +71,126 @@ type StepFunConfig struct {
 	APIKey string `json:"api_key,omitempty"`
 }
 
+// BuiltinConfig holds configuration for the builtin (in-repo, offline) local
+// engine provider: the pinned llama.cpp CPU build vendored at
+// engine/win-x64-cpu/ (Git LFS) serving an external GGUF model from ModelDir.
+type BuiltinConfig struct {
+	Enabled bool `json:"enabled"`
+	// ModelDir is scanned (recursively) for supported model files, e.g. D:/Models.
+	ModelDir string `json:"model_dir,omitempty"`
+	// Model selects which model to run: "auto", a supported model id
+	// (e.g. "ternary-bonsai-2-4b"), or an explicit path to a .gguf file.
+	Model string `json:"model,omitempty"`
+	// Port the engine binds to (default 8137).
+	Port int `json:"port,omitempty"`
+	// TTLSeconds is the idle time before the TTL watchdog (if any) unloads
+	// the engine (default 1800).
+	TTLSeconds int `json:"ttl_seconds,omitempty"`
+	// KillOnExit selects the engine lifecycle: true = clean-exit (psw kills
+	// the engine it started when psw exits); false = resident-warm (the
+	// engine survives across psw invocations, stopped via 'psw engine stop'
+	// or the TTL watchdog). Unset = clean-exit (the default: the measured
+	// cold start is only ~2-4 s, REPORT §13, so parking RAM between sessions
+	// buys little).
+	KillOnExit *bool `json:"kill_on_exit,omitempty"`
+	// Threads is the CPU thread count passed as -t. 0 = let the engine decide.
+	Threads int `json:"threads,omitempty"`
+	// ExtraArgs are appended verbatim to the llama-server command line.
+	ExtraArgs []string `json:"extra_args,omitempty"`
+	// EngineDir overrides the CPU engine binary directory. Default is
+	// <psw.exe dir>/engine/win-x64-cpu.
+	EngineDir string `json:"engine_dir,omitempty"`
+	// EngineDirVK overrides the Vulkan engine binary directory. Default is
+	// <psw.exe dir>/engine/win-x64-vk.
+	EngineDirVK string `json:"engine_dir_vulkan,omitempty"`
+	// Device selects the inference backend for this run only. It is set
+	// from the -d/--device CLI flag and is never persisted (json:"-").
+	// Empty or "auto" triggers automatic device selection; "cpu" launches
+	// the CPU engine; any other device name launches the Vulkan engine
+	// with --device <name> -ngl all.
+	Device string `json:"-"`
+	// DevicePriority is the class order used by automatic device
+	// selection (default dgpu > igpu > cpu). Remove an entry to disable
+	// that class; "cpu" is always the last-resort fallback. Only valid
+	// entries: "dgpu", "igpu", "cpu".
+	DevicePriority []string `json:"device_priority,omitempty"`
+}
+
+const (
+	DefaultBuiltinPort = 8137
+	DefaultBuiltinTTL  = 1800
+	BuiltinModelAuto   = "auto"
+)
+
+func (c *BuiltinConfig) GetType() ProviderType {
+	return ProviderBuiltin
+}
+
+func (c *BuiltinConfig) IsEnabled() bool {
+	return c.Enabled
+}
+
+func (c *BuiltinConfig) GetDisplayName() string {
+	return "Builtin"
+}
+
+// GetPort returns the configured port, or the default when unset.
+func (c *BuiltinConfig) GetPort() int {
+	if c.Port <= 0 {
+		return DefaultBuiltinPort
+	}
+	return c.Port
+}
+
+// GetKillOnExit returns the lifecycle selection; an unset value means
+// clean-exit (true).
+func (c *BuiltinConfig) GetKillOnExit() bool {
+	return c.KillOnExit == nil || *c.KillOnExit
+}
+
+// GetTTLSeconds returns the configured TTL, or the default when unset.
+func (c *BuiltinConfig) GetTTLSeconds() int {
+	if c.TTLSeconds <= 0 {
+		return DefaultBuiltinTTL
+	}
+	return c.TTLSeconds
+}
+
+// GetModel returns the configured model selection, defaulting to "auto".
+func (c *BuiltinConfig) GetModel() string {
+	if c.Model == "" {
+		return BuiltinModelAuto
+	}
+	return c.Model
+}
+
+// defaultDevicePriority is the auto-selection class order: discrete GPU
+// first (it won the Vulkan micro benchmark outright), then iGPU (prefill-
+// positive but decode-mixed on APUs), then CPU. Users reorder or disable
+// classes via builtin.device_priority.
+var defaultDevicePriority = []string{"dgpu", "igpu", "cpu"}
+
+// GetDevicePriority returns the configured auto-selection priority, or the
+// default when unset. Invalid entries are dropped; an empty/invalid list
+// falls back to the default plus a guaranteed "cpu" tail.
+func (c *BuiltinConfig) GetDevicePriority() []string {
+	valid := map[string]bool{"dgpu": true, "igpu": true, "cpu": true}
+	var out []string
+	for _, p := range c.DevicePriority {
+		p = strings.ToLower(strings.TrimSpace(p))
+		if valid[p] && !slices.Contains(out, p) {
+			out = append(out, p)
+		}
+	}
+	if len(out) == 0 {
+		out = append(out, defaultDevicePriority...)
+	}
+	if !slices.Contains(out, "cpu") {
+		out = append(out, "cpu")
+	}
+	return out
+}
+
 func (c *StepFunConfig) GetType() ProviderType {
 	return ProviderStepFun
 }
@@ -101,7 +226,7 @@ func ParseModelRef(s string) (ModelRef, error) {
 	for i, c := range s {
 		if c == '/' {
 			provider := ProviderType(s[:i])
-			if provider != ProviderOpenRouter && provider != ProviderOpenAICompatible && provider != ProviderStepFun {
+			if provider != ProviderOpenRouter && provider != ProviderOpenAICompatible && provider != ProviderStepFun && provider != ProviderBuiltin {
 				return ModelRef{}, fmt.Errorf("unknown provider: %s", provider)
 			}
 			return ModelRef{
@@ -118,6 +243,7 @@ type ProvidersConfig struct {
 	OpenRouter       *OpenRouterConfig       `json:"openrouter,omitempty"`
 	OpenAICompatible *OpenAICompatibleConfig `json:"openai-compatible,omitempty"`
 	StepFun          *StepFunConfig          `json:"stepfun,omitempty"`
+	Builtin          *BuiltinConfig          `json:"builtin,omitempty"`
 }
 
 // GetProviders returns all provider configs
@@ -132,6 +258,9 @@ func (p *ProvidersConfig) GetProviders() []ProviderConfig {
 	if p.StepFun != nil {
 		providers = append(providers, p.StepFun)
 	}
+	if p.Builtin != nil {
+		providers = append(providers, p.Builtin)
+	}
 	return providers
 }
 
@@ -144,6 +273,8 @@ func (p *ProvidersConfig) GetProvider(providerType ProviderType) ProviderConfig 
 		return p.OpenAICompatible
 	case ProviderStepFun:
 		return p.StepFun
+	case ProviderBuiltin:
+		return p.Builtin
 	default:
 		return nil
 	}

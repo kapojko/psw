@@ -1,0 +1,106 @@
+# ===== session rerun 2026-12-01 =====
+# head=1afe22b9f dirty=[]
+# power=GUID схемы питания: 381b4222-f694-41f0-9685-ff5bb260df2e (Сбалансированная)
+# processes=240 idle_cpu_avg=1.5%  (pct of 20 LPs)
+# version_cpu=version: 0.7.0-dev (build 12268, commit 1afe22b9f) / built with MSVC 19.41.34120.0 for x64
+# version_vk =ggml_vulkan: Found 2 Vulkan devices: / ggml_vulkan: 0 = Intel(R) Iris(R) Xe Graphics (Intel Corporation) | uma: 1 | rebar: 1 | fp16: 1 | bf16: 0 | fp4: 0 | warp size: 32 | shared memory: 32768 | int dot: 1 | matrix cores: none
+# P1/R0 yardstick Q4_K_M 4B | 2026-12-01T22:20:11.6164957+03:00 | exe=D:\Github\llama-prism\build-ptq1\bin\Release\llama-bench.exe | args=-m D:\Models\unsloth\Qwen3.5-4B-GGUF\Qwen3.5-4B-Q4_K_M.gguf -p 512 -n 64 -r 3 -t 6 -ngl 0 -fa on -o md | PTQ1_FAST= PQ2_SGEMM= PQ2_REPACK_AVX2=
+| model                          |       size |     params | backend    | threads |  fa |            test |                  t/s |
+| ------------------------------ | ---------: | ---------: | ---------- | ------: | --: | --------------: | -------------------: |
+| qwen35 4B Q4_K - Medium        |   2.54 GiB |     4.21 B | CPU        |       6 |   1 |           pp512 |         90.15 ± 2.95 |
+| qwen35 4B Q4_K - Medium        |   2.54 GiB |     4.21 B | CPU        |       6 |   1 |            tg64 |         15.24 ± 0.12 |
+
+build: 1afe22b9f (12268)
+# P1/R1 PTQ1 4B default (REPORT was 115.53/29.03) | 2026-12-01T22:20:50.4585159+03:00 | exe=D:\Github\llama-prism\build-ptq1\bin\Release\llama-bench.exe | args=-m D:\Models\prism-ml--Ternary-Bonsai-2-4B-gguf\Ternary-Bonsai-2-4B-PTQ1_0.gguf -p 512 -n 64 -r 3 -t 6 -ngl 0 -fa on -o md | PTQ1_FAST= PQ2_SGEMM= PQ2_REPACK_AVX2=
+| model                          |       size |     params | backend    | threads |  fa |            test |                  t/s |
+| ------------------------------ | ---------: | ---------: | ---------- | ------: | --: | --------------: | -------------------: |
+| qwen35 4B PTQ1_0 - 1.75 bpw ternary (group 128) | 895.04 MiB |     4.21 B | CPU        |       6 |   1 |           pp512 |        85.11 ± 11.48 |
+| qwen35 4B PTQ1_0 - 1.75 bpw ternary (group 128) | 895.04 MiB |     4.21 B | CPU        |       6 |   1 |            tg64 |         23.51 ± 0.05 |
+
+build: 1afe22b9f (12268)
+# P1/R2 PTQ1 4B default + mask 0x555 strict | 2026-12-01T22:21:23.3137434+03:00 | exe=D:\Github\llama-prism\build-ptq1\bin\Release\llama-bench.exe | args=-m D:\Models\prism-ml--Ternary-Bonsai-2-4B-gguf\Ternary-Bonsai-2-4B-PTQ1_0.gguf -p 512 -n 64 -r 3 -t 6 -ngl 0 -fa on -o md -C 0x555 --cpu-strict 1 | PTQ1_FAST= PQ2_SGEMM= PQ2_REPACK_AVX2=
+| model                          |       size |     params | backend    | threads | cpu_mask   | cpu_strict |  fa |            test |                  t/s |
+| ------------------------------ | ---------: | ---------: | ---------- | ------: | ---------- | ---------: | --: | --------------: | -------------------: |
+| qwen35 4B PTQ1_0 - 1.75 bpw ternary (group 128) | 895.04 MiB |     4.21 B | CPU        |       6 | 0x555      |          1 |   1 |           pp512 |         80.44 ± 0.07 |
+| qwen35 4B PTQ1_0 - 1.75 bpw ternary (group 128) | 895.04 MiB |     4.21 B | CPU        |       6 | 0x555      |          1 |   1 |            tg64 |         23.36 ± 0.02 |
+
+build: 1afe22b9f (12268)
+# P1 done 2026-12-01T22:21:58.2057697+03:00 idle_cpu_after=2.5%
+# P2/A1 PTQ1 4B FAST=7 masked | 2026-12-01T22:22:10.6021838+03:00 | exe=D:\Github\llama-prism\build-ptq1\bin\Release\llama-bench.exe | args=-m D:\Models\prism-ml--Ternary-Bonsai-2-4B-gguf\Ternary-Bonsai-2-4B-PTQ1_0.gguf -p 512 -n 64 -r 3 -t 6 -ngl 0 -fa on -C 0x555 --cpu-strict 1 -o md | PTQ1_FAST=7 PQ2_SGEMM= PQ2_REPACK_AVX2=
+| model                          |       size |     params | backend    | threads | cpu_mask   | cpu_strict |  fa |            test |                  t/s |
+| ------------------------------ | ---------: | ---------: | ---------- | ------: | ---------- | ---------: | --: | --------------: | -------------------: |
+| qwen35 4B PTQ1_0 - 1.75 bpw ternary (group 128) | 895.04 MiB |     4.21 B | CPU        |       6 | 0x555      |          1 |   1 |           pp512 |         86.21 ± 8.22 |
+| qwen35 4B PTQ1_0 - 1.75 bpw ternary (group 128) | 895.04 MiB |     4.21 B | CPU        |       6 | 0x555      |          1 |   1 |            tg64 |         23.35 ± 0.10 |
+
+build: 1afe22b9f (12268)
+# P2/A2 PTQ1 4B FAST=0 masked (H1 decider) | 2026-12-01T22:22:42.3369890+03:00 | exe=D:\Github\llama-prism\build-ptq1\bin\Release\llama-bench.exe | args=-m D:\Models\prism-ml--Ternary-Bonsai-2-4B-gguf\Ternary-Bonsai-2-4B-PTQ1_0.gguf -p 512 -n 64 -r 3 -t 6 -ngl 0 -fa on -C 0x555 --cpu-strict 1 -o md | PTQ1_FAST=0 PQ2_SGEMM= PQ2_REPACK_AVX2=
+| model                          |       size |     params | backend    | threads | cpu_mask   | cpu_strict |  fa |            test |                  t/s |
+| ------------------------------ | ---------: | ---------: | ---------- | ------: | ---------- | ---------: | --: | --------------: | -------------------: |
+| qwen35 4B PTQ1_0 - 1.75 bpw ternary (group 128) | 895.04 MiB |     4.21 B | CPU        |       6 | 0x555      |          1 |   1 |           pp512 |         21.41 ± 0.03 |
+| qwen35 4B PTQ1_0 - 1.75 bpw ternary (group 128) | 895.04 MiB |     4.21 B | CPU        |       6 | 0x555      |          1 |   1 |            tg64 |         14.72 ± 0.04 |
+
+build: 1afe22b9f (12268)
+# P2/A3 PTQ1 9B FAST=7 masked | 2026-12-01T22:24:31.6760588+03:00 | exe=D:\Github\llama-prism\build-ptq1\bin\Release\llama-bench.exe | args=-m D:\Models\prism-ml--Ternary-Bonsai-2-9B-gguf\Ternary-Bonsai-2-9B-PTQ1_0.gguf -p 512 -n 64 -r 3 -t 6 -ngl 0 -fa on -C 0x555 --cpu-strict 1 -o md | PTQ1_FAST=7 PQ2_SGEMM= PQ2_REPACK_AVX2=
+| model                          |       size |     params | backend    | threads | cpu_mask   | cpu_strict |  fa |            test |                  t/s |
+| ------------------------------ | ---------: | ---------: | ---------- | ------: | ---------- | ---------: | --: | --------------: | -------------------: |
+| qwen35 9B PTQ1_0 - 1.75 bpw ternary (group 128) |   1.85 GiB |     8.95 B | CPU        |       6 | 0x555      |          1 |   1 |           pp512 |         43.77 ± 0.06 |
+| qwen35 9B PTQ1_0 - 1.75 bpw ternary (group 128) |   1.85 GiB |     8.95 B | CPU        |       6 | 0x555      |          1 |   1 |            tg64 |         14.15 ± 0.03 |
+
+build: 1afe22b9f (12268)
+# P2/A4 PTQ1 9B FAST=0 masked (H1 decider) | 2026-12-01T22:25:36.7098281+03:00 | exe=D:\Github\llama-prism\build-ptq1\bin\Release\llama-bench.exe | args=-m D:\Models\prism-ml--Ternary-Bonsai-2-9B-gguf\Ternary-Bonsai-2-9B-PTQ1_0.gguf -p 512 -n 64 -r 3 -t 6 -ngl 0 -fa on -C 0x555 --cpu-strict 1 -o md | PTQ1_FAST=0 PQ2_SGEMM= PQ2_REPACK_AVX2=
+| model                          |       size |     params | backend    | threads | cpu_mask   | cpu_strict |  fa |            test |                  t/s |
+| ------------------------------ | ---------: | ---------: | ---------- | ------: | ---------- | ---------: | --: | --------------: | -------------------: |
+| qwen35 9B PTQ1_0 - 1.75 bpw ternary (group 128) |   1.85 GiB |     8.95 B | CPU        |       6 | 0x555      |          1 |   1 |           pp512 |         11.30 ± 0.18 |
+| qwen35 9B PTQ1_0 - 1.75 bpw ternary (group 128) |   1.85 GiB |     8.95 B | CPU        |       6 | 0x555      |          1 |   1 |            tg64 |          8.08 ± 0.40 |
+
+build: 1afe22b9f (12268)
+# P2/B1 PQ2 4B default masked | 2026-12-01T22:29:02.3385931+03:00 | exe=D:\Github\llama-prism\build-ptq1\bin\Release\llama-bench.exe | args=-m D:\Models\prism-ml--Ternary-Bonsai-2-4B-gguf\Ternary-Bonsai-2-4B-PQ2_0-MTP-Q8_0.gguf -p 512 -n 64 -r 3 -t 6 -ngl 0 -fa on -C 0x555 --cpu-strict 1 -o md | PTQ1_FAST= PQ2_SGEMM= PQ2_REPACK_AVX2=
+| model                          |       size |     params | backend    | threads | cpu_mask   | cpu_strict |  fa |            test |                  t/s |
+| ------------------------------ | ---------: | ---------: | ---------- | ------: | ---------- | ---------: | --: | --------------: | -------------------: |
+| qwen35 4B PQ2_0 - 2.13 bpw (group 128) |   1.18 GiB |     4.33 B | CPU        |       6 | 0x555      |          1 |   1 |           pp512 |         36.27 ± 0.09 |
+| qwen35 4B PQ2_0 - 2.13 bpw (group 128) |   1.18 GiB |     4.33 B | CPU        |       6 | 0x555      |          1 |   1 |            tg64 |         19.52 ± 0.30 |
+
+build: 1afe22b9f (12268)
+# P2/B2 PQ2 4B PQ2_SGEMM=0 masked | 2026-12-01T22:30:09.7575493+03:00 | exe=D:\Github\llama-prism\build-ptq1\bin\Release\llama-bench.exe | args=-m D:\Models\prism-ml--Ternary-Bonsai-2-4B-gguf\Ternary-Bonsai-2-4B-PQ2_0-MTP-Q8_0.gguf -p 512 -n 64 -r 3 -t 6 -ngl 0 -fa on -C 0x555 --cpu-strict 1 -o md | PTQ1_FAST= PQ2_SGEMM=0 PQ2_REPACK_AVX2=
+| model                          |       size |     params | backend    | threads | cpu_mask   | cpu_strict |  fa |            test |                  t/s |
+| ------------------------------ | ---------: | ---------: | ---------- | ------: | ---------- | ---------: | --: | --------------: | -------------------: |
+| qwen35 4B PQ2_0 - 2.13 bpw (group 128) |   1.18 GiB |     4.33 B | CPU        |       6 | 0x555      |          1 |   1 |           pp512 |         30.99 ± 0.03 |
+| qwen35 4B PQ2_0 - 2.13 bpw (group 128) |   1.18 GiB |     4.33 B | CPU        |       6 | 0x555      |          1 |   1 |            tg64 |         19.53 ± 0.10 |
+
+build: 1afe22b9f (12268)
+# P2/B3 PQ2 4B REPACK_AVX2=1 masked | 2026-12-01T22:31:26.2807430+03:00 | exe=D:\Github\llama-prism\build-ptq1\bin\Release\llama-bench.exe | args=-m D:\Models\prism-ml--Ternary-Bonsai-2-4B-gguf\Ternary-Bonsai-2-4B-PQ2_0-MTP-Q8_0.gguf -p 512 -n 64 -r 3 -t 6 -ngl 0 -fa on -C 0x555 --cpu-strict 1 -o md | PTQ1_FAST= PQ2_SGEMM= PQ2_REPACK_AVX2=1
+| model                          |       size |     params | backend    | threads | cpu_mask   | cpu_strict |  fa |            test |                  t/s |
+| ------------------------------ | ---------: | ---------: | ---------- | ------: | ---------- | ---------: | --: | --------------: | -------------------: |
+| qwen35 4B PQ2_0 - 2.13 bpw (group 128) |   1.18 GiB |     4.33 B | CPU        |       6 | 0x555      |          1 |   1 |           pp512 |         51.37 ± 0.05 |
+| qwen35 4B PQ2_0 - 2.13 bpw (group 128) |   1.18 GiB |     4.33 B | CPU        |       6 | 0x555      |          1 |   1 |            tg64 |         24.05 ± 0.27 |
+
+build: 1afe22b9f (12268)
+# P2/B4 PQ2 4B default --repack 0 masked | 2026-12-01T22:32:15.6360373+03:00 | exe=D:\Github\llama-prism\build-ptq1\bin\Release\llama-bench.exe | args=-m D:\Models\prism-ml--Ternary-Bonsai-2-4B-gguf\Ternary-Bonsai-2-4B-PQ2_0-MTP-Q8_0.gguf -p 512 -n 64 -r 3 -t 6 -ngl 0 -fa on -C 0x555 --cpu-strict 1 -o md --repack 0 | PTQ1_FAST= PQ2_SGEMM= PQ2_REPACK_AVX2=
+| model                          |       size |     params | backend    | threads | cpu_mask   | cpu_strict |  fa | rpk |            test |                  t/s |
+| ------------------------------ | ---------: | ---------: | ---------- | ------: | ---------- | ---------: | --: | --: | --------------: | -------------------: |
+| qwen35 4B PQ2_0 - 2.13 bpw (group 128) |   1.18 GiB |     4.33 B | CPU        |       6 | 0x555      |          1 |   1 |   0 |           pp512 |         36.34 ± 0.02 |
+| qwen35 4B PQ2_0 - 2.13 bpw (group 128) |   1.18 GiB |     4.33 B | CPU        |       6 | 0x555      |          1 |   1 |   0 |            tg64 |         19.81 ± 0.01 |
+
+build: 1afe22b9f (12268)
+# P2/B5 PQ2 9B default masked | 2026-12-01T22:33:22.3424663+03:00 | exe=D:\Github\llama-prism\build-ptq1\bin\Release\llama-bench.exe | args=-m D:\Models\prism-ml--Ternary-Bonsai-2-9B-gguf\Ternary-Bonsai-2-9B-PQ2_0-MTP-Q8_0.gguf -p 512 -n 64 -r 3 -t 6 -ngl 0 -fa on -C 0x555 --cpu-strict 1 -o md | PTQ1_FAST= PQ2_SGEMM= PQ2_REPACK_AVX2=
+| model                          |       size |     params | backend    | threads | cpu_mask   | cpu_strict |  fa |            test |                  t/s |
+| ------------------------------ | ---------: | ---------: | ---------- | ------: | ---------- | ---------: | --: | --------------: | -------------------: |
+| qwen35 9B PQ2_0 - 2.13 bpw (group 128) |   2.48 GiB |     9.20 B | CPU        |       6 | 0x555      |          1 |   1 |           pp512 |         19.45 ± 0.03 |
+| qwen35 9B PQ2_0 - 2.13 bpw (group 128) |   2.48 GiB |     9.20 B | CPU        |       6 | 0x555      |          1 |   1 |            tg64 |         11.65 ± 0.16 |
+
+build: 1afe22b9f (12268)
+# P2/B6 PQ2 9B PQ2_SGEMM=0 masked | 2026-12-01T22:35:26.8740223+03:00 | exe=D:\Github\llama-prism\build-ptq1\bin\Release\llama-bench.exe | args=-m D:\Models\prism-ml--Ternary-Bonsai-2-9B-gguf\Ternary-Bonsai-2-9B-PQ2_0-MTP-Q8_0.gguf -p 512 -n 64 -r 3 -t 6 -ngl 0 -fa on -C 0x555 --cpu-strict 1 -o md | PTQ1_FAST= PQ2_SGEMM=0 PQ2_REPACK_AVX2=
+| model                          |       size |     params | backend    | threads | cpu_mask   | cpu_strict |  fa |            test |                  t/s |
+| ------------------------------ | ---------: | ---------: | ---------- | ------: | ---------- | ---------: | --: | --------------: | -------------------: |
+| qwen35 9B PQ2_0 - 2.13 bpw (group 128) |   2.48 GiB |     9.20 B | CPU        |       6 | 0x555      |          1 |   1 |           pp512 |         16.75 ± 0.03 |
+| qwen35 9B PQ2_0 - 2.13 bpw (group 128) |   2.48 GiB |     9.20 B | CPU        |       6 | 0x555      |          1 |   1 |            tg64 |         11.80 ± 0.03 |
+
+build: 1afe22b9f (12268)
+# P2/B7 PQ2 9B REPACK_AVX2=1 masked | 2026-12-01T22:37:46.4031928+03:00 | exe=D:\Github\llama-prism\build-ptq1\bin\Release\llama-bench.exe | args=-m D:\Models\prism-ml--Ternary-Bonsai-2-9B-gguf\Ternary-Bonsai-2-9B-PQ2_0-MTP-Q8_0.gguf -p 512 -n 64 -r 3 -t 6 -ngl 0 -fa on -C 0x555 --cpu-strict 1 -o md | PTQ1_FAST= PQ2_SGEMM= PQ2_REPACK_AVX2=1
+| model                          |       size |     params | backend    | threads | cpu_mask   | cpu_strict |  fa |            test |                  t/s |
+| ------------------------------ | ---------: | ---------: | ---------- | ------: | ---------- | ---------: | --: | --------------: | -------------------: |
+| qwen35 9B PQ2_0 - 2.13 bpw (group 128) |   2.48 GiB |     9.20 B | CPU        |       6 | 0x555      |          1 |   1 |           pp512 |         27.70 ± 0.01 |
+| qwen35 9B PQ2_0 - 2.13 bpw (group 128) |   2.48 GiB |     9.20 B | CPU        |       6 | 0x555      |          1 |   1 |            tg64 |         14.54 ± 0.10 |
+
+build: 1afe22b9f (12268)
+# P2 done 2026-12-01T22:39:15.5148325+03:00

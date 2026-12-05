@@ -7,9 +7,10 @@ import (
 )
 
 // Execute runs a PowerShell command, streaming output and errors
-// directly to the host console (os.Stdout / os.Stderr).
+// directly to the host console (os.Stdout / os.Stderr). Uses the resolved
+// shell (Shell(), PLAN D14): pwsh preferred, so generated PS7 code runs.
 func Execute(command string) error {
-	cmd := exec.Command("powershell", "-NoProfile", "-Command", command)
+	cmd := exec.Command(Shell(), "-NoProfile", "-Command", command)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	cmd.Stdin = os.Stdin

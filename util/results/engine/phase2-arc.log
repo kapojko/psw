@@ -1,0 +1,33 @@
+# phase 2: Arc A550M, build-ptq1-vk (43f31f4 + ptq1 kernels + Vulkan), -ngl 99 -dev Vulkan1 -t 6, pp512 tg64 r2, fa on
+| model                          |       size |     params | backend    | ngl | threads |  fa | dev          |            test |                  t/s |
+| ------------------------------ | ---------: | ---------: | ---------- | --: | ------: | --: | ------------ | --------------: | -------------------: |
+| qwen35 4B PTQ1_0 - 1.75 bpw ternary (group 128) | 895.04 MiB |     4.21 B | Vulkan     |  99 |       6 |   1 | Vulkan1      |           pp512 |        217.01 ± 0.40 |
+| qwen35 4B PTQ1_0 - 1.75 bpw ternary (group 128) | 895.04 MiB |     4.21 B | Vulkan     |  99 |       6 |   1 | Vulkan1      |            tg64 |         60.15 ± 0.42 |
+| model                          |       size |     params | backend    | ngl | threads |  fa | dev          |            test |                  t/s |
+| ------------------------------ | ---------: | ---------: | ---------- | --: | ------: | --: | ------------ | --------------: | -------------------: |
+| qwen35 4B Q4_K - Medium        |   2.54 GiB |     4.21 B | Vulkan     |  99 |       6 |   1 | Vulkan1      |           pp512 |        590.35 ± 1.95 |
+| qwen35 4B Q4_K - Medium        |   2.54 GiB |     4.21 B | Vulkan     |  99 |       6 |   1 | Vulkan1      |            tg64 |         33.81 ± 0.09 |
+| model                          |       size |     params | backend    | ngl | threads |  fa | dev          |            test |                  t/s |
+| ------------------------------ | ---------: | ---------: | ---------- | --: | ------: | --: | ------------ | --------------: | -------------------: |
+| qwen35 4B PQ2_0 - 2.13 bpw (group 128) |   1.18 GiB |     4.33 B | Vulkan     |  99 |       6 |   1 | Vulkan1      |           pp512 |        263.12 ± 0.12 |
+| qwen35 4B PQ2_0 - 2.13 bpw (group 128) |   1.18 GiB |     4.33 B | Vulkan     |  99 |       6 |   1 | Vulkan1      |            tg64 |         40.91 ± 0.11 |
+| model                          |       size |     params | backend    | ngl | threads |  fa | dev          |            test |                  t/s |
+| ------------------------------ | ---------: | ---------: | ---------- | --: | ------: | --: | ------------ | --------------: | -------------------: |
+| qwen35 9B PTQ1_0 - 1.75 bpw ternary (group 128) |   1.85 GiB |     8.95 B | Vulkan     |  99 |       6 |   1 | Vulkan1      |           pp512 |        113.79 ± 0.19 |
+| qwen35 9B PTQ1_0 - 1.75 bpw ternary (group 128) |   1.85 GiB |     8.95 B | Vulkan     |  99 |       6 |   1 | Vulkan1      |            tg64 |         43.93 ± 0.27 |
+| model                          |       size |     params | backend    | ngl | threads |  fa | dev          |            test |                  t/s |
+| ------------------------------ | ---------: | ---------: | ---------- | --: | ------: | --: | ------------ | --------------: | -------------------: |
+| qwen35 9B PQ2_0 - 2.13 bpw (group 128) |   2.48 GiB |     9.20 B | Vulkan     |  99 |       6 |   1 | Vulkan1      |           pp512 |        140.57 ± 0.17 |
+| qwen35 9B PQ2_0 - 2.13 bpw (group 128) |   2.48 GiB |     9.20 B | Vulkan     |  99 |       6 |   1 | Vulkan1      |            tg64 |         26.48 ± 0.00 |
+| model                          |       size |     params | backend    | ngl | threads |  fa | dev          |            test |                  t/s |
+| ------------------------------ | ---------: | ---------: | ---------- | --: | ------: | --: | ------------ | --------------: | -------------------: |
+| qwen35 9B Q4_K - Medium        |   5.37 GiB |     9.20 B | Vulkan     |  99 |       6 |   1 | Vulkan1      |           pp512 |        375.33 ± 0.19 |
+| qwen35 9B Q4_K - Medium        |   5.37 GiB |     9.20 B | Vulkan     |  99 |       6 |   1 | Vulkan1      |            tg64 |         20.41 ± 0.02 |
+| model                          |       size |     params | backend    | ngl | threads |  fa | dev          |            test |                  t/s |
+| ------------------------------ | ---------: | ---------: | ---------- | --: | ------: | --: | ------------ | --------------: | -------------------: |
+| gemma4 E4B Q4_K - Medium       |   5.74 GiB |     7.52 B | Vulkan     |  99 |       6 |   1 | Vulkan1      |           pp512 |        627.34 ± 2.51 |
+| gemma4 E4B Q4_K - Medium       |   5.74 GiB |     7.52 B | Vulkan     |  99 |       6 |   1 | Vulkan1      |            tg64 |         29.73 ± 0.02 |
+| model                          |       size |     params | backend    | ngl | threads |  fa | dev          |            test |                  t/s |
+| ------------------------------ | ---------: | ---------: | ---------- | --: | ------: | --: | ------------ | --------------: | -------------------: |
+| qwen35 27B PTQ1_0 - 1.75 bpw ternary (group 128) |   5.79 GiB |    27.32 B | Vulkan     |  99 |       6 |   1 | Vulkan1      |           pp512 |         32.34 ± 0.07 |
+| qwen35 27B PTQ1_0 - 1.75 bpw ternary (group 128) |   5.79 GiB |    27.32 B | Vulkan     |  99 |       6 |   1 | Vulkan1      |            tg64 |         13.87 ± 0.04 |

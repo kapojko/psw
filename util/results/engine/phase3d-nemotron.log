@@ -1,0 +1,5 @@
+# Nemotron E4B: DFlash sidecar A/B, 2 repeats
+off        gen=  29.4 t/s
+off        gen=  29.3 t/s
++dflash    gen=  53.7 t/s
++dflash    gen=  56.0 t/s
