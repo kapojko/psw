@@ -21,6 +21,12 @@ import (
 const (
 	BackendCPU    = "cpu"
 	BackendVulkan = "vulkan"
+
+	// DeviceAuto is the device selection that triggers automatic device
+	// selection: probe the Vulkan devices, classify them, and pick by the
+	// configured priority (builtin.device_priority, default dgpu>igpu>cpu).
+	// An empty -d/--device flag also means auto.
+	DeviceAuto = "auto"
 )
 
 // Endpoint describes a running engine endpoint.
@@ -59,12 +65,13 @@ func ResolveBackend(device string) string {
 	return BackendVulkan
 }
 
-// NormalizeDevice trims the device selection and applies the default ("cpu").
+// NormalizeDevice trims the device selection and applies the default. An
+// empty selection means "auto" (see DeviceAuto).
 func NormalizeDevice(device string) string {
 	if d := strings.TrimSpace(device); d != "" {
 		return d
 	}
-	return "cpu"
+	return DeviceAuto
 }
 
 // EngineDirFor returns the engine build directory for a backend. The config
@@ -90,40 +97,54 @@ func EngineDirFor(cfg *config.BuiltinConfig, backend string) string {
 }
 
 // New creates an Engine from a builtin provider config for the given device
-// selection (see ResolveBackend/EngineDirFor). cfg.Device is used when device
-// is empty.
+// selection. cfg.Device is used when device is empty; an empty selection
+// means DeviceAuto. For auto, the backend and engine executable are resolved
+// later by Ensure (which knows the model and its memory need); for explicit
+// selections the backend/exe are resolved here as before.
 func New(cfg *config.BuiltinConfig, verbose bool, device string) (*Engine, error) {
 	if device == "" {
 		device = cfg.Device
 	}
-	backend := ResolveBackend(device)
 	device = NormalizeDevice(device)
-	base := EngineDirFor(cfg, backend)
-	exePath, err := FindEngineExe(base)
-	if err != nil {
-		return nil, err
-	}
 	var l *log.Logger
 	if verbose {
 		l = log.New(os.Stderr, "[engine] ", log.LstdFlags)
 	} else {
 		l = log.New(io.Discard, "", 0)
 	}
-	return &Engine{
-		cfg:     cfg,
-		backend: backend,
-		device:  device,
-		exePath: exePath,
-		exeDir:  filepath.Dir(exePath),
-		port:    cfg.GetPort(),
-		log:     l,
-	}, nil
+	e := &Engine{
+		cfg:    cfg,
+		device: device,
+		port:   cfg.GetPort(),
+		log:    l,
+	}
+	if device == DeviceAuto {
+		// Backend/exe stay unresolved until Ensure picks the device.
+		return e, nil
+	}
+	e.backend = ResolveBackend(device)
+	base := EngineDirFor(cfg, e.backend)
+	exePath, err := FindEngineExe(base)
+	if err != nil {
+		return nil, err
+	}
+	e.exePath = exePath
+	e.exeDir = filepath.Dir(exePath)
+	return e, nil
 }
 
-// ListDevices runs `llama-server.exe --list-devices` on the Vulkan engine
-// build and returns its output. GPU and iGPU devices only appear in the
+// Backend returns the resolved backend name ("cpu" or "vulkan"). For an auto
+// engine it is empty until Ensure has run.
+func (e *Engine) Backend() string { return e.backend }
+
+// Device returns the resolved device name ("cpu", "VulkanN", or "auto"
+// before resolution).
+func (e *Engine) Device() string { return e.device }
+
+// listDevicesRaw runs `llama-server.exe --list-devices` on the Vulkan engine
+// build and returns its raw output. GPU and iGPU devices only appear in the
 // Vulkan build; the CPU build has no offload devices to list.
-func ListDevices(cfg *config.BuiltinConfig) (string, error) {
+func listDevicesRaw(cfg *config.BuiltinConfig) (string, error) {
 	exePath, err := FindEngineExe(EngineDirFor(cfg, BackendVulkan))
 	if err != nil {
 		return "", err
@@ -154,6 +175,26 @@ func (e *Engine) Ensure(ctx context.Context, modelSel string) (*EnsureResult, er
 	modelID, modelPath, err := DiscoverModel(e.cfg.ModelDir, modelSel)
 	if err != nil {
 		return nil, err
+	}
+
+	// Auto device selection happens here (not in New) because the fit check
+	// needs the resolved model file: known models use the measured VRAM
+	// table, overrides fall back to a file-size estimate (devices.go).
+	if e.device == DeviceAuto {
+		dev, backend, reason, aerr := AutoSelectDevice(e.cfg, modelID, modelPath)
+		if aerr != nil {
+			e.log.Printf("auto device selection failed (%v); using cpu", aerr)
+		}
+		e.device = dev
+		e.backend = backend
+		e.log.Printf("auto device selection: device=%s backend=%s: %s", dev, backend, reason)
+		base := EngineDirFor(e.cfg, backend)
+		exePath, err := FindEngineExe(base)
+		if err != nil {
+			return nil, err
+		}
+		e.exePath = exePath
+		e.exeDir = filepath.Dir(exePath)
 	}
 
 	if lock, exists, err := readLock(); err == nil && exists {

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -33,17 +34,45 @@ func loadBuiltinEngine(verbose bool, device string) (*engine.Engine, *config.Con
 	return eng, cfg, nil
 }
 
-// runListDevices prints the devices of the Vulkan engine build.
+// runListDevices probes the Vulkan engine's devices live (no cache: devices
+// and free memory come from the same ~220 ms probe) and prints them with
+// their auto-selection class, plus what auto would pick for the configured
+// model.
 func runListDevices() error {
 	cfg, err := config.Load()
 	if err != nil {
 		return fmt.Errorf("failed to load config: %w", err)
 	}
-	out, err := engine.ListDevices(cfg.Providers.Builtin)
+	bc := cfg.Providers.Builtin
+	devices, err := engine.ProbeDevices(bc)
 	if err != nil {
 		return err
 	}
-	fmt.Println(out)
+	if len(devices) == 0 {
+		fmt.Println("no Vulkan devices found; auto selection will use the CPU engine")
+		return nil
+	}
+	for _, d := range devices {
+		fmt.Printf("%s: %s [%s] %d MiB total, %d MiB free\n", d.Name, d.Desc, d.Class, d.TotalMiB, d.FreeMiB)
+	}
+	if bc == nil {
+		return nil
+	}
+	// What auto would pick for the configured model (best effort: skip the
+	// recommendation when the model is not on disk).
+	modelSel := bc.GetModel()
+	modelID, modelPath, derr := engine.DiscoverModel(bc.ModelDir, modelSel)
+	if derr != nil {
+		return nil
+	}
+	needed := engine.EstimateVRAMMiB(modelID, modelPath)
+	dev, onGPU, reason := engine.AutoSelect(devices, needed, bc.GetDevicePriority())
+	target := "the CPU engine"
+	if onGPU {
+		target = fmt.Sprintf("%s (%s)", dev.Name, dev.Desc)
+	}
+	fmt.Printf("auto for model %s (needs ~%d MiB, priority %s): %s — %s\n",
+		modelSel, needed, strings.Join(bc.GetDevicePriority(), " > "), target, reason)
 	return nil
 }
 
@@ -71,7 +100,7 @@ whether it is running, and 'stop' to unload it.`,
 
 // deviceFlag registers -d/--device on an engine subcommand.
 func deviceFlag(cmd *cobra.Command) {
-	cmd.Flags().StringP("device", "d", "", "Inference device: 'cpu' (default, CPU engine build) or a Vulkan device name (GPU/iGPU, see 'psw engine list-devices')")
+	cmd.Flags().StringP("device", "d", "", "Inference device: 'auto' (default, pick by builtin.device_priority), 'cpu', or a Vulkan device name (see 'psw engine list-devices')")
 }
 
 // deviceValue reads the -d/--device flag value from a command (empty = default).
@@ -108,7 +137,7 @@ func newEngineStartCommand() *cobra.Command {
 			} else {
 				fmt.Printf("builtin engine already running: %s\n", e.BaseURL)
 			}
-			fmt.Printf("  model: %s\n  pid:   %d\n  port:  %d\n  backend: %s (%s)\n", e.ModelID, e.PID, e.Port, engine.ResolveBackend(device), engine.NormalizeDevice(device))
+			fmt.Printf("  model: %s\n  pid:   %d\n  port:  %d\n  backend: %s (%s)\n", e.ModelID, e.PID, e.Port, eng.Backend(), eng.Device())
 			return nil
 		},
 	}
@@ -246,10 +275,12 @@ func newEngineListDevicesCommand() *cobra.Command {
 	return &cobra.Command{
 		Use:   "list-devices",
 		Short: "List devices available to the Vulkan engine build",
-		Long: `Print the offload devices (GPU/iGPU) seen by the bundled Vulkan engine
-build (engine/win-x64-vk) and exit. The CPU engine build has no offload
-devices. Use a device name with 'psw engine start -d <name>' or the global
-'-d <name>' flag to launch the Vulkan backend.`,
+		Long: `Probe the offload devices (GPU/iGPU) seen by the bundled Vulkan engine build
+(engine/win-x64-vk) and print them with their auto-selection class (dgpu /
+igpu), total and free memory, plus the device auto selection would pick for
+the configured model. The CPU engine build has no offload devices. Use a
+device name with 'psw engine start -d <name>' or the global '-d <name>' flag
+to pin a device instead of auto selection.`,
 		Args: cobra.NoArgs,
 		RunE: func(c *cobra.Command, args []string) error {
 			return runListDevices()

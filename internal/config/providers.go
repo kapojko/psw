@@ -1,6 +1,10 @@
 package config
 
-import "fmt"
+import (
+	"fmt"
+	"slices"
+	"strings"
+)
 
 // ProviderType represents a supported LLM provider
 type ProviderType string
@@ -101,9 +105,15 @@ type BuiltinConfig struct {
 	EngineDirVK string `json:"engine_dir_vulkan,omitempty"`
 	// Device selects the inference backend for this run only. It is set
 	// from the -d/--device CLI flag and is never persisted (json:"-").
-	// Empty or "cpu" launches the CPU engine; any other device name
-	// launches the Vulkan engine with --device <name> -ngl all.
+	// Empty or "auto" triggers automatic device selection; "cpu" launches
+	// the CPU engine; any other device name launches the Vulkan engine
+	// with --device <name> -ngl all.
 	Device string `json:"-"`
+	// DevicePriority is the class order used by automatic device
+	// selection (default dgpu > igpu > cpu). Remove an entry to disable
+	// that class; "cpu" is always the last-resort fallback. Only valid
+	// entries: "dgpu", "igpu", "cpu".
+	DevicePriority []string `json:"device_priority,omitempty"`
 }
 
 const (
@@ -152,6 +162,33 @@ func (c *BuiltinConfig) GetModel() string {
 		return BuiltinModelAuto
 	}
 	return c.Model
+}
+
+// defaultDevicePriority is the auto-selection class order: discrete GPU
+// first (it won the Vulkan micro benchmark outright), then iGPU (prefill-
+// positive but decode-mixed on APUs), then CPU. Users reorder or disable
+// classes via builtin.device_priority.
+var defaultDevicePriority = []string{"dgpu", "igpu", "cpu"}
+
+// GetDevicePriority returns the configured auto-selection priority, or the
+// default when unset. Invalid entries are dropped; an empty/invalid list
+// falls back to the default plus a guaranteed "cpu" tail.
+func (c *BuiltinConfig) GetDevicePriority() []string {
+	valid := map[string]bool{"dgpu": true, "igpu": true, "cpu": true}
+	var out []string
+	for _, p := range c.DevicePriority {
+		p = strings.ToLower(strings.TrimSpace(p))
+		if valid[p] && !slices.Contains(out, p) {
+			out = append(out, p)
+		}
+	}
+	if len(out) == 0 {
+		out = append(out, defaultDevicePriority...)
+	}
+	if !slices.Contains(out, "cpu") {
+		out = append(out, "cpu")
+	}
+	return out
 }
 
 func (c *StepFunConfig) GetType() ProviderType {

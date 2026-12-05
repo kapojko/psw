@@ -9,7 +9,7 @@ type Flags struct {
 	Exec        bool
 	Verbose     bool
 	Mode        string // harness (default) | command | question
-	Device      string // -d/--device: "cpu" (default) or a Vulkan device name
+	Device      string // -d/--device: "auto" (default), "cpu", or a Vulkan device name
 	ListDevices bool   // --list-devices: print engine devices and exit
 }
 

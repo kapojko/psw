@@ -43,8 +43,8 @@ psw [flags] [prompt...]
 - `-q, --question` - General question mode (not PowerShell-specific)
 - `-m, --model string` - Override default model (format: `provider/model`)
 - `--mode string` - Operation mode: `harness` (default), `command`, or `question`
-- `-d, --device string` - Inference device for the builtin engine: `cpu` (default) or a Vulkan device name (see `--list-devices`)
-- `--list-devices` - List devices available to the builtin engine (Vulkan build) and exit
+- `-d, --device string` - Inference device for the builtin engine: `auto` (default — pick by free memory + priority), `cpu`, or a Vulkan device name (see `--list-devices`)
+- `--list-devices` - Probe devices available to the builtin engine (Vulkan build) and exit
 - `-h, --help` - Show help
 
 ### Modes
@@ -155,21 +155,32 @@ psw engine stop            # stop it (only kills psw's own engine, verified by p
 psw engine list-devices    # list Vulkan devices (GPU/iGPU) of the Vulkan engine build
 ```
 
-### Device selection (CPU vs Vulkan)
+### Device selection (auto, CPU vs Vulkan)
 
-The builtin engine has **two builds**: a CPU build (`engine/win-x64-cpu`, the default)
-and a Vulkan build (`engine/win-x64-vk`). For PTQ1_0 models the CPU build is faster on
-most machines; the Vulkan build offloads layers to a GPU/iGPU and wins on machines with a
-large unified (shared) memory pool. Select the device per invocation with `-d` (nothing
-is persisted; the default is `cpu`):
+The builtin engine has **two builds**: a CPU build (`engine/win-x64-cpu`) and a Vulkan
+build (`engine/win-x64-vk`). By default psw **selects the device automatically** on every
+run (nothing is persisted): it probes the Vulkan devices live, classifies them (dGPU /
+iGPU by name), estimates the model's memory need, and walks a priority list —
+**dGPU → iGPU → CPU** by default — picking the first class whose device has enough free
+memory. The CPU engine is the unconditional fallback. Tune the order (or disable a
+class) with `builtin.device_priority` in the config:
 
-```powershell
-psw engine list-devices                 # e.g. Vulkan0: AMD Radeon(TM) Graphics, Vulkan1: NVIDIA ...
-psw -d Vulkan0 -m builtin/ternary-bonsai-2-4b "list files"   # launches the Vulkan build on Vulkan0
-psw engine start -d cpu                 # back to the CPU build (replaces a running Vulkan engine)
+```json
+"builtin": { "device_priority": ["dgpu", "igpu", "cpu"] }
 ```
 
-- `-d cpu` (default) launches the **CPU** engine build.
+```powershell
+psw engine list-devices                 # probe devices; also prints what auto would pick
+psw "list files"                        # auto selection (default)
+psw -d Vulkan0 -m builtin/ternary-bonsai-2-4b "list files"   # pin a device instead
+psw engine start -d cpu                 # pin the CPU build (replaces a running Vulkan engine)
+```
+
+- `auto` (the default, also `-d auto`): automatic selection as described above. Device
+  names and free memory come from one `llama-server --list-devices` probe (~0.2 s), so
+  there is no device cache to go stale. Memory need: measured peaks for the known
+  PTQ1_0 models, a file-size estimate for user-supplied GGUFs.
+- `-d cpu` launches the **CPU** engine build.
 - Any other device name launches the **Vulkan** engine build with `--device <name> -ngl all`
   (all layers on the device). `--fit` stays on but only adjusts *unset* arguments, so on a
   genuinely small-VRAM dGPU `-ngl all` can run out of memory; override gracefully with

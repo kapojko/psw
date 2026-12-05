@@ -54,7 +54,7 @@ Examples:
 	cmd.Flags().BoolVarP(&flags.Exec, "exec", "e", false, "Execute the command after syntax check")
 	cmd.Flags().BoolVarP(&flags.Verbose, "verbose", "v", false, "Verbose output: grey model trace (thinking, tool calls, rejects) + debug info")
 	cmd.Flags().StringVarP(&flags.Mode, "mode", "", "", "Operation mode: harness (default), command, or question")
-	cmd.Flags().StringVarP(&flags.Device, "device", "d", "", "Inference device for the builtin engine: 'cpu' (default) or a Vulkan device name (see --list-devices)")
+	cmd.Flags().StringVarP(&flags.Device, "device", "d", "", "Inference device for the builtin engine: 'auto' (default, pick by memory + priority), 'cpu', or a Vulkan device name (see --list-devices)")
 	cmd.Flags().BoolVar(&flags.ListDevices, "list-devices", false, "List devices available to the builtin engine (Vulkan build) and exit")
 
 	// Add --help flag for compatibility
@@ -88,7 +88,7 @@ func runRoot(cmd *cobra.Command, args []string) error {
 	}
 
 	// -d/--device applies to the builtin provider for this run only; the
-	// field is json:"-" so it is never persisted.
+	// field is json:"-" so it is never persisted. Empty means auto.
 	if flags.Device != "" && cfg.Providers.Builtin != nil {
 		cfg.Providers.Builtin.Device = flags.Device
 	}

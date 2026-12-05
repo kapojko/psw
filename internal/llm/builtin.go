@@ -34,7 +34,7 @@ type BuiltinClient struct {
 // NewBuiltinClient creates a client for the builtin local engine.
 func NewBuiltinClient(cfg *config.BuiltinConfig, verbose bool) (*BuiltinClient, error) {
 	// cfg.Device is set from the -d/--device CLI flag (never persisted);
-	// empty resolves to the CPU backend.
+	// empty means auto (device picked at Ensure time by memory + priority).
 	eng, err := engine.New(cfg, verbose, cfg.Device)
 	if err != nil {
 		return nil, err
